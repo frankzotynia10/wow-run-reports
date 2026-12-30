@@ -57,7 +57,7 @@ def _lookup(run, id):
 
 def _show(run, f):
     if f["kind"] in ("count", "amount"):
-        return f"{number(f['num'])} ({number(f['num'] / _minutes(run) * 60)} an hour)"
+        return f"{number(f['num'])} ({number(f['num'] / _minutes(run) * 60)}\u00a0an\u00a0hour)"
     return f["text"]
 
 
@@ -89,7 +89,7 @@ def compare(facts, previous):
             continue
         x, y = _rate(previous, a), _rate(facts, b)
         if abs(y - x) <= SAME * max(abs(x), abs(y)):
-            result = "About the same"
+            result = "Still to do" if x == y == 0 and fix["goal"] == "higher" else "About the same"
         else:
             result = "Better" if (y < x) == (fix["goal"] == "lower") else "Still to do"
         fixes.append({"player": names[fix["player"]], "fix": fix["fix"], "last": _show(previous, a), "now": _show(facts, b),

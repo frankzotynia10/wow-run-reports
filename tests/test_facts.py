@@ -108,7 +108,7 @@ class Numbers(Folder):
         c = history.compare(new, stored)
         self.assertEqual([(f["player"], f["result"]) for f in c["fixes"]], [("Brakka", "Better")])
         del new["facts"]["brakka.casts.swipe"]    # not cast at all this time
-        self.assertEqual(history.compare(new, stored)["fixes"][0]["now"], "0 (0 an hour)")
+        self.assertEqual(history.compare(new, stored)["fixes"][0]["now"], "0 (0\u00a0an\u00a0hour)")
         self.assertIn(["Wipes", "2 wipes", "2 wipes"], c["rows"])
 
 

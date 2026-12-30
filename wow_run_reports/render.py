@@ -63,7 +63,7 @@ def _table(head, rows, nowrap=()):
     cells = lambda tag, row: "".join(
         f"<{tag}{' class=num' if tag == 'td' and i in nowrap else ''}>{show(c)}</{tag}>" for i, c in enumerate(row))
     body = "".join(f"<tr>{cells('td', r)}</tr>" for r in rows)
-    whole = " class=keep" if len(rows) <= 12 else ""    # short tables stay on one page
+    whole = " class=keep" if len(rows) <= 6 else ""    # short tables stay on one page
     return f"<table{whole}><thead><tr>{cells('th', head)}</tr></thead><tbody>{body}</tbody></table>"
 
 
@@ -133,7 +133,7 @@ def html(facts, report, comparison=None):
 
 def _measure(label):
     text = label.split(": ", 1)[-1]
-    return f"Measured: {text[:1].lower()}{text[1:]}" if text else ""
+    return f"Measured: {text}" if text else ""
 
 
 def _stop(text): return text if text[-1:] in ".?:" else text + "."
