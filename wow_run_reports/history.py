@@ -18,12 +18,12 @@ GROUP_ROWS = [("run.minutes", "Time inside"), ("run.bosses_killed", "Bosses kill
 def path(data_dir, instance): return os.path.join(data_dir, "history", f"{int(instance)}.json")
 
 
-def write_json(file, data):
+def write_json(file, data, indent=1):
     """Write to one side and swap in, so a crash never leaves half a file."""
     os.makedirs(os.path.dirname(file), exist_ok=True)
     tmp = file + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
+        json.dump(data, f, ensure_ascii=False, indent=indent, separators=None if indent else (",", ":"))
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, file)

@@ -36,7 +36,7 @@ def launch(*arguments):
 
 
 def open_path(path):
-    """Opens a file or folder in its usual program."""
+    """Opens a file, folder or web page in its usual program."""
     if WINDOWS:
         os.startfile(path)
     else:

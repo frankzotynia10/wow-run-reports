@@ -5,7 +5,7 @@ import os
 import threading
 import time
 
-from . import __version__, config, desktop, history, process, rules, service, settings, update
+from . import __version__, bot, config, desktop, history, process, rules, service, settings, update
 
 log = logging.getLogger("wrr")
 TITLE = "WoW run reports"
@@ -23,17 +23,19 @@ class View:
     paused: bool
     update: str          # text of the update menu item
     can_update: bool
+    bot: str             # one line about the Discord bot
 
     @property
     def tooltip(self): return f"{TITLE}: {self.headline}"[:127]
 
 
 class Controller:
-    def __init__(self, lock, notify, make_service=service.Service, now=time.time, launch=desktop.launch):
-        self.lock, self.notify, self.make_service = lock, notify, make_service
+    def __init__(self, lock, notify, make_service=service.Service, now=time.time, launch=desktop.launch, make_bot=bot.Bot):
+        self.lock, self.notify, self.make_service, self.make_bot = lock, notify, make_service, make_bot
+        self.bot_problem = ""                # why there is no bot, although there should be one
         self.now, self.launch = now, launch
         self.dir = os.path.dirname(lock.path)
-        self.service = None
+        self.service = self.bot = None
         self.gate = service.Gate()
         self.crash = self.told_crash = self.setting_problem = ""
         self.quitting = threading.Event()
@@ -75,10 +77,37 @@ class Controller:
         if self.quitting.is_set():    # quit() may have come before there was a service to stop
             return False
         self.crash = ""
-        return self.service.watch(self._restart)
+        self._start_bot(found)
+        try:
+            return self.service.watch(self._restart)
+        finally:
+            self._stop_bot()
+
+    def _start_bot(self, found):
+        """The bot is an extra. Whatever is wrong with it, the reviews go on and the webhook posts them."""
+        self.bot_problem = ""
+        try:
+            os.path.exists(bot.status_file(self.dir)) and os.remove(bot.status_file(self.dir))
+            if found["discord_bot_token"] and found["discord_webhook_url"]:
+                self.bot = self.make_bot(found, self.dir, self.gate, self.notify, paused=lambda: service.is_paused(self.dir),
+                                         request_review=self.review_from_discord)
+                self.bot.start()
+                self.service.bot = self.bot
+        except Exception as e:
+            self.bot, self.bot_problem = None, "The bot couldn't start. Open the log for details."
+            log.error("bot: %s", service.describe(e))
+
+    def _stop_bot(self):
+        found, self.bot = self.bot, None
+        if found:
+            try:
+                found.stop()
+            except Exception as e:
+                log.error("bot: %s", service.describe(e))
 
     def _restart(self):
         """Only happens when running from source, after a git pull."""
+        self._stop_bot()    # or two of them would answer
         self.lock.release()
         self.launch("tray")
 
@@ -129,7 +158,7 @@ class Controller:
             state, headline = "paused", "paused, new runs are saved for later"
         else:
             state, headline = "watching", "watching for finished runs"
-        return View(state, headline, self._last(s), paused, *self._update_item(entry))
+        return View(state, headline, self._last(s), paused, *self._update_item(entry), self._bot_line())
 
     def _problem(self, s):
         if self.crash:
@@ -152,6 +181,15 @@ class Controller:
         at = time.strftime("%b %d %H:%M", time.localtime(last["at"]))
         return f"Last review: {last['what']}, {service.plain(last['name'])}, {at}"
 
+    def _bot_line(self):
+        found = self.bot
+        if not found:
+            return "Discord bot: needs attention" if self.bot_problem else "Discord bot: off"
+        if found.connected and not found.has_key:
+            return "Discord bot: only posting reviews"
+        return "Discord bot: " + {"connected": "connected", "problem": "needs attention", "lost": "reconnecting"}.get(
+            found.status["state"], "connecting")
+
     def _update_item(self, writing):
         if not config.FROZEN:
             return "Updates: run git pull", False
@@ -166,7 +204,7 @@ class Controller:
         """[(text, action or None)], with None for a line between items. The first one is also what a click does."""
         return [
             (view.headline[:1].upper() + view.headline[1:], self.say_status), None,
-            ("Review latest run now", self.review), (view.last, None), None,
+            ("Review latest run now", self.review), (view.last, None), (view.bot, self.say_bot), None,
             ("Settings", self.open_settings), ("Rules folder", self.open_rules), ("Log", self.open_log), None,
             ("Resume" if view.paused else "Pause", self.toggle_pause),
             (view.update, self.update_clicked if view.can_update else None), None,
@@ -178,9 +216,24 @@ class Controller:
         view = self.view()
         self.notify(f"{view.headline[:1].upper()}{view.headline[1:]}.\n{view.last}")
 
+    def say_bot(self):
+        found = self.bot
+        if not found:
+            self.notify(self.bot_problem or "The Discord bot is off. To let friends ask questions about a run, add a bot token in Settings.")
+        elif found.status["state"] == "problem":
+            self.notify(found.status["text"])
+        elif found.connected and not found.has_key:
+            self.notify("The Discord bot is connected and posts your reviews. To let it answer questions, add a Claude API key in Settings.")
+        elif found.connected:
+            self.notify("The Discord bot is connected. Reply to a review or mention the bot to ask about a run.")
+        else:
+            self.notify("The Discord bot isn't connected right now. It keeps trying. Reviews are posted either way.")
+
     def review(self):
         service.make_request(self.dir, "run-now")
         self.nudge.set()
+
+    def review_from_discord(self): service.make_request(self.dir, "run-now-discord")
 
     def open_settings(self):
         if not self.window or self.window.poll() is not None:

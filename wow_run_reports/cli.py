@@ -8,17 +8,17 @@ import re
 import subprocess
 import sys
 
-from . import __version__, config, desktop, discord, install, logs, process, render, rules, service, writer
+from . import __version__, api, config, desktop, discord, install, logs, process, render, rules, service, writer
 
 log = logging.getLogger("wrr")
-MADE = re.compile(r"^(?:facts|record|report)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
+MADE = re.compile(r"^(?:facts|record|report|details)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
 
 
 class Redact(logging.Filter):
-    """Last line of defence: no webhook address in the log, whatever a message contains."""
+    """Last line of defence: no webhook address, bot token or API key in the log, whatever a message contains."""
 
     def filter(self, record):
-        record.msg = re.sub(r"https?://\S*webhooks\S*", "[webhook]", record.getMessage(), flags=re.I)
+        record.msg = discord.redact(record.getMessage())
         record.args = ()
         return True
 
@@ -164,8 +164,12 @@ def trial(settings, args):
         if MADE.search(name):
             os.remove(os.path.join(out, name))
     try:
-        say(service.make_report(found[-1], out, args.previous or "", settings,
-                                rules_folder=args.rules))
+        claude = writer.Claude("app")
+        say(service.make_report(found[-1], out, args.previous or "", settings, claude, rules_folder=args.rules))
+        if claude.usage.calls:
+            say(f"Claude API: {claude.usage}")
+        if claude.trouble:
+            say(f"Used the API key, because {claude.trouble}.")
     except (writer.WriterError, render.RenderError) as e:
         say(f"Failed: {e}. What was made so far is in {out}")
         return 1
@@ -188,22 +192,11 @@ def check_rules():
 
 def checks(settings):
     """Yields (True, False or None for a remark, text)."""
-    path = writer.find_claude(settings["claude_path"])
-    yield (True, "Claude Code found") if path else \
-        (False, "Claude Code was not found. Install it from https://claude.com/claude-code and sign in.")
-    if path:
-        start, json_safe = writer.command(path)
-        try:
-            status = json.loads(process.run(start + ["auth", "status"], 60)[1].decode("utf-8", "replace"))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            status = {}
-        if not isinstance(status, dict):
-            status = {}
-        until = f", sign-in good until {str(status['loginExpiresAt'])[:10]}" if status.get("loginExpiresAt") else ""
-        yield (True, "Claude Code is signed in" + until) if status.get("loggedIn") else \
-            (False, "Claude Code is not signed in. Open a terminal and run: claude auth login")
-        if not json_safe:
-            yield None, "claude.cmd is in use. The native installer (claude.exe) is more reliable."
+    works = False
+    for ok, text in api_checks(settings):
+        works = bool(settings["claude_api_key"]) and ok    # the last one is about the key
+        yield ok, text
+    yield from code_checks(settings, works)
     yield (True, "Browser for the PDF found") if render.find_browser(settings["browser_path"]) else \
         (False, "Microsoft Edge was not found. Install it, or set browser_path in config.json.")
     try:
@@ -212,9 +205,74 @@ def checks(settings):
         yield False, "Can't open the combat log folder. Check it in Settings."
     yield (True, "Discord webhook is set") if settings["discord_webhook_url"] else \
         (False, "No Discord webhook is set. Add it in Settings.")
+    yield from bot_checks(settings)
     problems = rules.load()[1]
     yield (False, f"{len(problems)} problems in the rules files. Run: check-rules") if problems else \
         (True, "Rules files are OK")
+
+
+def api_checks(settings):
+    key = settings["claude_api_key"]
+    try:
+        yield True, f"Claude API support works (anthropic {api.self_check()})"
+    except Exception as e:
+        yield (False if key or config.FROZEN else None), f"The Claude API can't be used here ({type(e).__name__}). Run: " \
+            "python -m pip install -r requirements.txt"
+        return
+    if not key:
+        yield None, "No Claude API key is set. Reviews don't need one, but the bot can't answer questions without it."
+        return
+    try:
+        api.check_key(key, settings["claude_api_model"])
+        yield True, f"The Claude API key works with {api.model(settings['claude_api_model'])}"
+    except api.Trouble as e:
+        yield False, {"key": "Claude didn't accept the API key. Create a new one at platform.claude.com and paste it in Settings.",
+                      "model": f"The Claude API doesn't know the model {api.model(settings['claude_api_model'])}. Change it in Settings."
+                      }.get(e.kind, f"The Claude API key could not be checked: {e}")
+
+
+def code_checks(settings, key_works):
+    """Reviews need Claude Code. If the API key works, it fills in for now."""
+    more = " Until then, reviews use your API key as a backup." if key_works else ""
+    path = writer.find_claude(settings["claude_path"])
+    yield (True, "Claude Code found") if path else \
+        (False, "Claude Code was not found. Install it from https://claude.com/claude-code and sign in." + more)
+    if not path:
+        return
+    start, json_safe = writer.command(path)
+    try:
+        status = json.loads(process.run(start + ["auth", "status"], 60)[1].decode("utf-8", "replace"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        status = {}
+    if not isinstance(status, dict):
+        status = {}
+    until = f", sign-in good until {str(status['loginExpiresAt'])[:10]}" if status.get("loginExpiresAt") else ""
+    yield (True, "Claude Code is signed in" + until) if status.get("loggedIn") else \
+        (False, 'Claude Code is not signed in. Run "claude auth login" in a terminal.' + more)
+    if not json_safe:
+        yield None, "claude.cmd is in use. The native installer (claude.exe) is more reliable."
+
+
+def bot_checks(settings):
+    token = settings["discord_bot_token"]
+    try:
+        from . import link
+        yield True, f"Discord bot support works (discord.py {link.self_check()})"
+    except Exception as e:
+        yield (False if token or config.FROZEN else None), f"The Discord bot can't run here ({type(e).__name__}). Run: " \
+            "python -m pip install -r requirements.txt"
+    if not token:
+        yield None, "The Discord bot isn't set up. That's optional. Add a bot token in Settings to turn it on."
+        return
+    try:
+        app = discord.bot_app(token)
+        yield True, "Discord accepts the bot token"
+        flags = app.get("flags") if isinstance(app.get("flags"), int) else 0
+        yield (True, "Message Content Intent is on") if flags & (1 << 18 | 1 << 19) else \
+            (False, "The bot can't read messages. In the Developer Portal, open Bot and turn on Message Content Intent.")
+    except discord.DiscordError as e:
+        yield False, "Discord didn't accept the bot token. Reset it in the Developer Portal and paste the new one in Settings." \
+            if e.rejected else f"The bot token could not be checked: {e}"
 
 
 def line(ok, text): return f"{'note   ' if ok is None else 'ok     ' if ok else 'PROBLEM'} {text}"

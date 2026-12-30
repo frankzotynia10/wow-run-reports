@@ -81,6 +81,7 @@ class Player:
         self.immune, self.avoided = Counter(), Counter()
         self.dispels = Counter()
         self.self_debuffs = set()        # harmful effects the log says the player put on themselves
+        self.self_buffs = set()          # and good ones
         self.mana = []                   # (ts, share of maximum) at each cast
         self.deaths = []
         self.stops = Counter()           # (how, stopping spell, enemy spell)
@@ -165,6 +166,7 @@ class Analysis:
         self.enemy_starts = []           # [ts, guid, caster, spell, school, end ts, outcome]
         self.open_casts = {}
         self.cast_len = defaultdict(list)
+        self.stopped = []                # (ts, player key, spell, enemy, enemy spell, "confirmed" or "inferred")
         self.stuns = []                  # (ts, target guid, player, spell, is a true interrupt)
         self.fights = []                 # moments with damage
         self.auras = {}                  # (kind, player, spell, target guid) -> start
@@ -347,6 +349,8 @@ class Analysis:
 
     def _aura(self, k, ts, e, spell, src, dst, dst_enemy):
         if dst and e[5] == dst.guid and e[12] == "BUFF":
+            if e[1] == e[5]:
+                dst.self_buffs.add(spell)
             key = ("buff", dst, spell, dst.guid)
         elif dst and e[1] == e[5] == dst.guid and e[12] == "DEBUFF" and spell not in classes.CLASS_OF:
             dst.self_debuffs.add(spell)
@@ -407,8 +411,9 @@ class Analysis:
                 self.healer = h
                 h.role = "healer"
         for p in self.players:
-            # Some boss effects are logged as if each player had cast them on themselves.
-            for spell in p.self_debuffs - classes.COOLDOWNS:
+            # Some boss effects are logged as if each player had cast them on themselves. An ability with a drawback, such as
+            # Death Wish, puts a debuff on the player as well, but also a buff with the same name.
+            for spell in p.self_debuffs - p.self_buffs - classes.COOLDOWNS:
                 p.casts.pop(spell, None)
                 p.cast_times.pop(spell, None)
             p.cls, p.spec = classes.detect(p.casts, p.class_id, p.role == "tank", p.role == "healer")
@@ -464,6 +469,7 @@ class Analysis:
         if row[4] != PHYSICAL:           # the same casts as in the group's numbers
             name = s[3].replace(" Effect", "").replace(" (Bear)", "")
             s[2].stops[row[7], name, row[3]] += 1
+            self.stopped.append((s[0], s[2].key, name, row[2], row[3], row[7]))
 
     def _find_wipes(self):
         deaths = sorted(((t, p, l) for p in self.players for t, l in p.deaths), key=lambda d: d[0])
@@ -499,9 +505,10 @@ def join(names):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else "none"
 
 
-def compute(run, rules=None):
-    """rules: optional callable (class, spec) -> list of rules, used to report spells that were never cast."""
-    a = Analysis(run)
+def compute(run, rules=None, analysis=None):
+    """rules: optional callable (class, spec) -> list of rules, used to report spells that were never cast.
+    analysis: of this run, if there is one already."""
+    a = analysis or Analysis(run)
     facts, more = {}, {}    # more: the end of long lists, only for comparing with the next run
 
     def put(id, text, label, num=None, kind="text", rest=False):

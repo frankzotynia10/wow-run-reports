@@ -324,7 +324,7 @@ begin
     DelTree(UserData + '\updates', True, True, True);
     if DirExists(UserData) and not UninstallSilent then
       if MsgBox('Delete your settings, history and custom rules too?' + #13#10 + #13#10 +
-                'Choose No to keep them in case you reinstall. They include your Discord webhook URL.',
+                'Choose No to keep them in case you reinstall. They include your webhook URL, bot token and API key.',
                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         DelTree(UserData, True, True, True);
   end;

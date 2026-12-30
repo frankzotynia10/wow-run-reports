@@ -1,7 +1,7 @@
 """The settings window. It runs as a program of its own, so nothing that goes wrong in it can harm the watcher."""
 import os
 
-from . import config, desktop, service
+from . import api, bot, config, desktop, service
 
 
 def current():
@@ -15,9 +15,10 @@ def current():
             return dict(config.DEFAULTS), f"{e} Saving here writes a new one."
 
 
-def apply(log_dir, webhook, model, sign_in, tell=""):
-    """Checks and saves what was filled in. An empty webhook keeps the old one. Returns what is wrong, or "".
+def apply(log_dir, webhook, model, sign_in, tell="", token="", key="", per_day="", api_model="", forget=()):
+    """Checks and saves what was filled in. An empty webhook, token or key keeps the old one. Returns what is wrong, or "".
 
+    forget: names of settings to empty.
     tell: the data folder of the app that opened the window. With a broken config.json that is not the one in it.
     """
     try:
@@ -27,11 +28,24 @@ def apply(log_dir, webhook, model, sign_in, tell=""):
     folder = log_dir.strip().strip('"').replace("\\", "/")
     if not folder or not os.path.isdir(folder):
         return "That folder doesn't exist."
-    data.update(log_dir=folder, claude_model=model.strip())
+    data.update(log_dir=folder, claude_model=model.strip(), claude_api_model=api_model.strip() or data["claude_api_model"])
     if webhook.strip():
         if not config.is_webhook(webhook.strip()):
             return "That doesn't look like a Discord webhook URL. It should start with https://discord.com/api/webhooks/"
         data["discord_webhook_url"] = webhook.strip()
+    data.update({name: "" for name in forget})
+    if token.strip():
+        if not config.is_token(token.strip()):
+            return "That doesn't look like a bot token. In the Discord Developer Portal, open Bot and click Reset Token to get one."
+        data["discord_bot_token"] = token.strip()
+    if key.strip():
+        if not api.is_key(key.strip()):
+            return "That doesn't look like a Claude API key. It should start with sk-ant-api"
+        data["claude_api_key"] = key.strip()
+    if per_day.strip():
+        if not per_day.strip().isascii() or not per_day.strip().isdigit() or int(per_day) > 1000:
+            return "Questions per day must be a number from 0 to 1000."
+        data["bot_questions_per_day"] = int(per_day)
     if not data["discord_webhook_url"]:
         return "Enter your Discord webhook URL."
     try:
@@ -47,9 +61,26 @@ def apply(log_dir, webhook, model, sign_in, tell=""):
     return ""
 
 
+def bot_state(token, key, status):
+    """What the window says about the bot. status: from bot.read_status()."""
+    if not token:
+        return "Off. With a bot, friends can ask questions about a run and correct the rules."
+    if status["state"] == "connected":
+        return "Connected." if key else "Connected and posting reviews. Add a Claude API key to let it answer questions."
+    return {"problem": status["text"], "lost": "Reconnecting...", "connecting": "Connecting..."}.get(
+        status["state"], "Not running. Start the app to connect the bot.")
+
+
+def invite_link(token, status):
+    """The address that adds the bot to a server, or "" without a usable token."""
+    app = bot.token_app(token)
+    return bot.invite(app, status["guild"] if app == status["app"] else 0) if app else ""
+
+
 def window(smoke=False, tell=""):
     """smoke: only build the window and close it again, to see that tkinter works in the installed app."""
     import tkinter
+    import webbrowser
     from tkinter import filedialog, ttk
 
     data, problem = current()
@@ -62,7 +93,10 @@ def window(smoke=False, tell=""):
         pass
     frame = ttk.Frame(root, padding=16)
     frame.grid()
-    folder, webhook, model = (tkinter.StringVar(root, v) for v in (data["log_dir"], "", data["claude_model"]))
+    folder, webhook, token, per_day, key, api_model, model = (tkinter.StringVar(root, v) for v in (
+        data["log_dir"], "", "", str(data["bot_questions_per_day"]), "", data["claude_api_model"],
+        data["claude_model"]))
+    forget = set()
     sign_in = tkinter.BooleanVar(root, desktop.starts_at_sign_in())
     message = tkinter.StringVar(root, problem)
 
@@ -70,8 +104,23 @@ def window(smoke=False, tell=""):
         ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12))
         entry = ttk.Entry(frame, textvariable=variable, width=58, **more)
         entry.grid(row=row, column=1, sticky="ew")
-        ttk.Label(frame, text=note, foreground="#5d6268").grid(row=row + 1, column=1, sticky="w", pady=(0, 10))
-        return entry
+        below = ttk.Label(frame, text=note, foreground="#5d6268", wraplength=430)
+        below.grid(row=row + 1, column=1, sticky="w", pady=(0, 10))
+        return entry, below
+
+    def hidden(row, label, variable, name, note):
+        """A field that never shows what is saved, with a button to remove that."""
+        saved = bool(data[name])
+        below = field(row, label, variable, "Saved. Leave this blank to keep it." if saved else note, show="\u2022")[1]
+
+        def remove():
+            forget.add(name)
+            variable.set("")
+            below["text"] = "Click Save to remove it."
+            button.state(["disabled"])
+        button = ttk.Button(frame, text="Remove", command=remove)
+        if saved:
+            button.grid(row=row, column=2, padx=(8, 0))
 
     def browse():
         chosen = filedialog.askdirectory(parent=root, initialdir=folder.get(), title="Combat log folder")
@@ -79,25 +128,48 @@ def window(smoke=False, tell=""):
             folder.set(chosen)
 
     def save(event=None):
-        wrong = apply(folder.get(), webhook.get(), model.get(), sign_in.get(), tell)
+        wrong = apply(folder.get(), webhook.get(), model.get(), sign_in.get(), tell, token.get(), key.get(), per_day.get(),
+                      api_model.get(), forget)
         message.set(wrong)
         if not wrong:
             root.destroy()
 
-    field(0, "Combat log folder", folder, "The Logs folder in your WoW Forever install.").focus()
+    def status(): return bot.read_status(tell or data.get("data_dir") or config.default_data())
+
+    def show_state():
+        state.set("Bot status: " + bot_state(data["discord_bot_token"], data["claude_api_key"], status()))
+        root.after(2000, show_state)
+
+    def invite():
+        link = invite_link(token.get().strip() or data["discord_bot_token"], status())
+        if link:
+            webbrowser.open(link)
+        else:
+            message.set("Paste your bot token first, then click Invite bot.")
+
+    field(0, "Combat log folder", folder, "The Logs folder in your WoW Forever install.")[0].focus()
     ttk.Button(frame, text="Browse...", command=browse).grid(row=0, column=2, padx=(8, 0))
-    field(2, "Discord webhook", webhook, "A webhook is saved. Leave this blank to keep it." if data["discord_webhook_url"]
+    field(2, "Discord webhook URL", webhook, "Saved. Leave this blank to keep it." if data["discord_webhook_url"]
           else "In Discord: Edit Channel > Integrations > Webhooks.", show="\u2022")
-    field(4, "Claude model", model, "Leave blank to use Claude Code's default.")
+    hidden(4, "Bot token", token, "discord_bot_token", "Optional. In the Discord Developer Portal: your app > Bot > Reset Token.")
+    state = tkinter.StringVar(root)
+    ttk.Label(frame, textvariable=state, wraplength=430).grid(row=6, column=1, sticky="w", pady=(0, 10))
+    ttk.Button(frame, text="Invite bot", command=invite).grid(row=6, column=2, padx=(8, 0), pady=(0, 10), sticky="n")
+    field(7, "Bot questions per day", per_day, "The bot stops answering after this many and starts again at midnight.")
+    hidden(9, "Claude API key (for the bot)", key, "claude_api_key", "Reviews use your Claude login. Questions in Discord use this key. "
+           "Create one at platform.claude.com and set a spend limit there.")
+    field(11, "Bot model", api_model, "The Claude model for questions in Discord. Sonnet costs about half as much as Opus.")
+    field(13, "Review model", model, "The Claude model for reviews. Leave blank for the default, or type opus, sonnet or haiku.")
     if config.FROZEN:
-        ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=6, column=1, sticky="w")
-    ttk.Label(frame, textvariable=message, wraplength=440).grid(row=7, column=0, columnspan=3, sticky="w", pady=10)
+        ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=15, column=1, sticky="w")
+    ttk.Label(frame, textvariable=message, wraplength=440).grid(row=16, column=0, columnspan=3, sticky="w", pady=10)
     buttons = ttk.Frame(frame)
-    buttons.grid(row=8, column=0, columnspan=3, sticky="e")
+    buttons.grid(row=17, column=0, columnspan=3, sticky="e")
     ttk.Button(buttons, text="Save", command=save).grid(row=0, column=0, padx=8)
     ttk.Button(buttons, text="Cancel", command=root.destroy).grid(row=0, column=1)
     root.bind("<Return>", save)
     root.bind("<Escape>", lambda event: root.destroy())
+    show_state()
     if smoke:
         root.update()
         root.destroy()

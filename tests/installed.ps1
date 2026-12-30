@@ -70,7 +70,12 @@ try {
     Assert ((Get-Item "$app\WoWRunReports.exe").VersionInfo.ProductVersion -eq (& "$app\wrr.exe" --version)) 'the version is in the file'
 
     Write-Host "`n== Checks"
-    Assert ((Wrr doctor) -eq 0) 'doctor finds no problems'
+    $said = & "$app\wrr.exe" doctor
+    $code = $LASTEXITCODE
+    $said | Out-Host
+    Assert ($code -eq 0) 'doctor finds no problems'
+    Assert ($said -match 'Discord bot support works') 'the packages of the Discord bot are in the app'
+    Assert ($said -match 'Claude API support works') 'the package of the Claude API is in the app'
     Assert ((Wrr check-rules) -eq 0) 'check-rules finds no problems'
     Assert ((Wrr settings --smoke) -eq 0) 'the settings window can be made'
 

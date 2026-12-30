@@ -1,8 +1,11 @@
-"""Where things are, and the settings. config.json is never committed because it holds the webhook address."""
+"""Where things are, and the settings. config.json is never committed because it holds secrets: the webhook, the bot token, the API key."""
 import json
 import os
+import re
 import sys
 import urllib.parse
+
+from . import api
 
 FROZEN = bool(getattr(sys, "frozen", False))    # the installed app, not the source code
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))    # what ships with the program
@@ -14,6 +17,10 @@ PATH = os.path.join(HOME, "config.json")
 DEFAULTS = {
     "log_dir": "D:/battle.net/World of Warcraft/_forever_/Logs",
     "discord_webhook_url": "",
+    "discord_bot_token": "",
+    "bot_questions_per_day": 30,
+    "claude_api_key": "",
+    "claude_api_model": api.MODEL,
     "outside_minutes": 10,
     "stale_minutes": 30,
     "claude_path": "",
@@ -25,7 +32,7 @@ DISCORD_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.dis
 
 
 class ConfigError(Exception):
-    """Safe to print: never holds the webhook address."""
+    """Safe to print: never holds the webhook address, the bot token or the API key."""
 
 
 def read(path=None):
@@ -52,14 +59,20 @@ def check(data):
     for k in ("outside_minutes", "stale_minutes"):
         if isinstance(data[k], bool) or not isinstance(data[k], (int, float)) or data[k] <= 0:
             raise ConfigError(f"{k} must be a number above zero")
+    if type(data["bot_questions_per_day"]) is not int or not 0 <= data["bot_questions_per_day"] <= 1000:
+        raise ConfigError("bot_questions_per_day must be a whole number from 0 to 1000")
     for k, v in data.items():
         if isinstance(DEFAULTS[k], str) and not isinstance(v, str):
             raise ConfigError(f"{k} must be text in quotes")
         if isinstance(v, str) and any(ord(c) < 32 for c in v):
             raise ConfigError(f"{k} has a broken character in it. Use / instead of \\ in folder names.")
     data["discord_webhook_url"] = data["discord_webhook_url"].strip()
+    data["discord_bot_token"] = data["discord_bot_token"].strip()
+    data["claude_api_key"] = data["claude_api_key"].strip()
     if data["discord_webhook_url"] and not is_webhook(data["discord_webhook_url"]):
         raise ConfigError("discord_webhook_url is not a Discord webhook address")
+    if data["claude_api_key"] and not api.is_key(data["claude_api_key"]):
+        raise ConfigError("claude_api_key is not a Claude API key. It should start with sk-ant-api")
     return data
 
 
@@ -69,6 +82,11 @@ def is_webhook(url):
         return u.scheme == "https" and u.hostname in DISCORD_HOSTS and "/webhooks/" in u.path and " " not in url
     except ValueError:
         return False
+
+
+def is_token(text):
+    """The shape of a bot token: three parts with dots in between."""
+    return bool(re.fullmatch(r"[\w-]{18,}\.[\w-]{4,}\.[\w-]{20,}", text, re.A))
 
 
 def load(path=None):
