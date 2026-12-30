@@ -23,6 +23,8 @@ MOST_WAITING = 10        # questions in the queue
 STARTING = 30            # seconds a report waits for a bot that is still connecting
 REMEMBER = 1000          # message ids that were dealt with; more than a day of them
 PROPOSALS = 50
+MOST_UNSENT = 20         # answers that are kept until Discord takes them
+RESEND = 60              # seconds until those are tried again, longer every time
 LIMIT = 1900             # characters in one message
 
 # What the bot says. Everything else it posts comes from answers.py.
@@ -120,6 +122,7 @@ class Bot:
         self.jobs, self.waiting = [], set()      # waiting: ids of the messages in jobs
         self.more = False                        # catch_up() had more than fits in the queue
         self.told_full = self.told_paused = False
+        self.resend_at, self.resend_wait = 0, RESEND    # when to try the answers again that could not be posted
         self.stopping = threading.Event()
         self.status = {"state": "connecting", "text": "connecting", "app": token_app(config["discord_bot_token"]), "guild": 0}
         self.channel, self.owners = 0, frozenset()
@@ -134,13 +137,17 @@ class Bot:
 
     # bot.json: since = questions from before this are not for us; handled = message ids that were dealt with;
     #           asked = the questions of today; proposals = rule changes, by id; told_gone = threads that were told;
-    #           trouble = {"kind", "at"}: people were told that the Claude API can't be used, and it hasn't worked since
+    #           trouble = {"kind", "at"}: people were told that the Claude API can't be used, and it hasn't worked since;
+    #           unsent = answers that Discord did not take yet, see _post(). A part is taken out before it is sent.
 
     def _read(self):
         fresh = {"since": self.now(), "handled": [], "asked": {"day": "", "ids": [], "told": False}, "proposals": {},
-                 "told_gone": [], "trouble": {}}
+                 "told_gone": [], "trouble": {}, "unsent": []}
         try:
             state = history.read_json(self.file)
+            if not _all_answers(state.setdefault("unsent", [])):
+                log.warning("answers in bot.json that were not posted yet are damaged; they are left out")
+                state["unsent"] = []
             if type(state["since"]) in (int, float) and all(type(state[k]) is type(fresh[k]) for k in fresh if k != "since") \
                     and state["asked"].keys() == fresh["asked"].keys():
                 return state
@@ -204,6 +211,7 @@ class Bot:
     def hello(self, channel, owners, app, guild):
         """The connection is up and the channel can be used."""
         self.channel, self.owners = channel, frozenset(owners)
+        self.resend_at, self.resend_wait = 0, RESEND
         self.set_status("connected", "connected", app, guild)
 
     # which messages are for the bot
@@ -290,6 +298,7 @@ class Bot:
             try:
                 if not self.paused():
                     self.told_paused = False
+                self._resend()
                 if not self.jobs:
                     self.told_full = False
                     if self.more and self.connected:
@@ -350,7 +359,7 @@ class Bot:
         buttons = ""
         if kind == "change":
             buttons, found = self._propose(found, m)
-        return self._post(job, place, FAILED if kind == "failed" else found, buttons)
+        return self._post(job, place, FAILED if kind == "failed" else found, buttons, keep=True)
 
     def _place(self, m, detail):
         """The thread the answer goes in."""
@@ -382,27 +391,66 @@ class Bot:
             if not self.ask and claude.usage.calls:
                 log.info("bot: Claude API: %s", claude.usage)
 
-    def _post(self, job, channel, text, buttons=""):
-        """Marks the question as dealt with before the answer goes out, so no crash can make the bot say it twice."""
-        self._handled(job.message.id)
-        for part in split(text):
-            for wait in (2, 10, None):
-                try:
-                    self.link.send(channel, part, job.message.id if channel == job.message.channel else 0, buttons)
-                    break
-                except Unsure as e:
-                    log.warning("bot: an answer may not have arrived: %s", e)
-                    break
-                except NotSent as e:
-                    log.warning("bot: an answer could not be posted: %s", e)
-                    if wait is None or self.stopping.wait(wait):
-                        return True
-        if channel not in (job.message.channel, job.message.id):    # it is in a thread that may be far up in the channel
-            try:
-                self.link.send(job.message.channel, f"I answered in <#{channel}>.", job.message.id)
-            except (NotSent, Unsure):
-                pass
+    def _post(self, job, channel, text, buttons="", keep=False):
+        """Marks the question as dealt with before anything goes out, so no crash can make the bot say it twice.
+
+        keep: this answer cost something. When Discord certainly did not take it, it waits in bot.json for _resend().
+        """
+        m = job.message
+        parts = [{"channel": channel, "text": part, "reply_to": m.id if channel == m.channel else 0, "buttons": ""} for part in split(text)]
+        parts[-1]["buttons"] = buttons
+        if channel not in (m.channel, m.id):    # it is in a thread that may be far up in the channel
+            parts.append({"channel": m.channel, "text": f"I answered in <#{channel}>.", "reply_to": m.id, "buttons": ""})
+        answer = {"at": m.at, "parts": parts}
+        with self.lock:
+            if keep:
+                self.state["unsent"] = self.state["unsent"][1 - MOST_UNSENT:] + [answer]
+            self._handled(m.id)
+        for wait in (2, 10, None):
+            if self._send(answer, keep) or wait is None or self.stopping.wait(wait):
+                break
         return True
+
+    def _send(self, answer, keep=True):
+        """Posts what is left of an answer. Returns False if that did not work and can safely be tried again."""
+        while answer["parts"]:
+            part, *rest = answer["parts"]
+            try:
+                self._left(answer, rest, keep)    # first, because from here on nobody can tell whether it arrived
+            except OSError as e:
+                log.warning("bot: an answer waits, bot.json can't be written (%s)", type(e).__name__)
+                self._left(answer, [part, *rest], keep, save=False)
+                return False
+            try:
+                self.link.send(part["channel"], part["text"], part["reply_to"], part["buttons"])
+            except Unsure as e:
+                log.warning("bot: an answer may not have arrived: %s", e)
+            except NotSent as e:
+                log.warning("bot: an answer could not be posted: %s", e)
+                self._left(answer, [part, *rest], keep)
+                return False
+        return True
+
+    def _left(self, answer, parts, keep, save=True):
+        with self.lock:
+            answer["parts"] = parts
+            if keep:
+                self.state["unsent"] = [a for a in self.state["unsent"] if a is not answer] + [answer] * bool(parts)
+                if save:
+                    self._save()
+
+    def _resend(self):
+        """Tries the answers again that Discord did not take. After a day nobody needs them anymore."""
+        if not self.state["unsent"] or not self.connected or self.paused() or self.now() < self.resend_at:
+            return
+        self.resend_at, self.resend_wait = self.now() + self.resend_wait, min(2 * self.resend_wait, 3600)
+        with self.lock:
+            self.state["unsent"] = [a for a in self.state["unsent"] if self.now() - a["at"] <= DAY]
+            self._save()
+        for answer in list(self.state["unsent"]):
+            if self.stopping.is_set():
+                return
+            self._send(answer)
 
     # trouble with the Claude API that lasts: said once, not for every question
 
@@ -572,6 +620,14 @@ def proposal_text(change):
 def plain(text):
     """Text from a file in a Discord message: Markdown shows as it was typed."""
     return re.sub(r"([\\*_`~|<>\[\]])", r"\\\1", " ".join(text.split()))
+
+
+def _all_answers(found):
+    shape = {"channel": int, "text": str, "reply_to": int, "buttons": str}
+    return isinstance(found, list) and all(
+        isinstance(a, dict) and type(a.get("at")) in (int, float) and isinstance(a.get("parts"), list) and all(
+            isinstance(p, dict) and p.keys() == shape.keys() and all(type(p[k]) is t for k, t in shape.items()) for p in a["parts"])
+        for a in found)
 
 
 def split(text, limit=LIMIT):

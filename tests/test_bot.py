@@ -501,6 +501,120 @@ class Offline(WithBot):
             self.assertGreater(len(self.link.sent), 0, text)
 
 
+class Kept(WithBot):
+    """Answers that Discord did not take. Asking Claude again would cost the same again."""
+
+    def setUp(self):
+        super().setUp()
+        self.save_run()
+
+    def quick(self, stops=False):
+        """No waiting between tries."""
+        self.bot.stopping = mock.Mock(**{"wait.return_value": stops, "is_set.return_value": False})
+
+    def refused(self, times=3, stops=False):
+        """An answer that is ready, but that Discord does not take."""
+        self.quick(stops)
+        self.link.fail = [bot.NotSent("the bot isn't connected")] * times
+        m = self.ask(channel=REPORT, parent=CHANNEL)
+        self.assertEqual((self.link.sent, len(self.prompts), self.bot.jobs), ([], 1, []))
+        return m
+
+    def test_it_is_posted_later(self):
+        m = self.refused()
+        self.bot._resend()    # Discord is there again
+        self.bot._resend()
+        self.assertEqual(self.link.sent, [(REPORT, "Brakka took 900 damage in the last 15 seconds.", m.id, "")])
+        self.assertEqual((len(self.prompts), self.bot.state["unsent"]), (1, []))
+
+    def test_after_a_restart(self):
+        m = self.refused()
+        self.start(up=False)
+        self.bot._resend()
+        self.assertEqual(self.link.sent, [])    # not connected yet
+        self.bot.hello(CHANNEL, {OWNER}, "900", 10)
+        self.bot.catch_up([m])
+        self.bot._resend()
+        self.work()
+        self.assertEqual((len(self.link.sent), len(self.prompts)), (1, 1))
+        self.start()
+        self.bot._resend()
+        self.assertEqual(self.link.sent, [])
+
+    def test_the_app_quits_while_it_waits(self):
+        self.refused(times=1, stops=True)
+        self.start()
+        self.bot._resend()
+        self.assertEqual((len(self.link.sent), len(self.prompts)), (1, 1))
+
+    def test_never_twice(self):
+        for trouble in (bot.Unsure("lost"), KeyboardInterrupt()):
+            self.link.sent.clear()
+            self.prompts.clear()
+            self.refused()
+            self.link.fail = [trouble]
+            with contextlib.suppress(KeyboardInterrupt):
+                self.bot._resend()
+            self.start()
+            self.bot._resend()
+            self.assertEqual((self.link.sent, self.bot.state["unsent"]), ([], []))
+
+    def test_only_what_is_left(self):
+        """The answer arrived, but not the note in the channel that says where it is."""
+        self.quick()
+        self.link.fail = [None] + [bot.NotSent("no")] * 3
+        self.ask(mentioned=True)
+        self.assertEqual([s[0] for s in self.link.sent], [REPORT])
+        self.start()
+        self.bot._resend()
+        self.assertEqual([s[1] for s in self.link.sent], [f"I answered in <#{REPORT}>."])
+
+    def test_not_after_a_day(self):
+        self.refused()
+        self.clock += 86401
+        self.bot._resend()
+        self.assertEqual((self.link.sent, self.bot.state["unsent"]), ([], []))
+
+    def test_less_and_less_often(self):
+        self.refused(times=1000)
+        for _ in range(23 * 60):
+            self.bot._resend()
+            self.clock += 60
+        tries = 1000 - 3 - len(self.link.fail)
+        self.assertTrue(20 <= tries <= 40, tries)
+
+    def test_not_too_many(self):
+        self.config_["bot_questions_per_day"] = 100
+        self.start()
+        self.quick()
+        self.link.fail = [bot.NotSent("no")] * 1000
+        for _ in range(bot.MOST_UNSENT + 5):
+            self.ask(channel=REPORT, parent=CHANNEL)
+        self.assertEqual(len(self.bot.state["unsent"]), bot.MOST_UNSENT)
+
+    def test_only_real_answers(self):
+        self.replies = [writer.WriterError("the Claude API can't be reached", "down")]
+        self.refused()
+        self.assertEqual(self.bot.state["unsent"], [])
+
+    def test_a_full_disk(self):
+        self.refused()
+        with mock.patch.object(bot.history, "write_json", side_effect=OSError):
+            self.assertFalse(self.bot._send(self.bot.state["unsent"][0]))
+        self.assertEqual(self.link.sent, [])
+        self.bot._resend()
+        self.assertEqual(len(self.link.sent), 1)
+
+    def test_a_damaged_file(self):
+        for bad in ([5], [{"at": 1}], [{"at": self.clock, "parts": [{"text": "x"}]}], "x"):
+            self.write(self.bot.file, json.dumps({**self.bot.state, "handled": [5], "unsent": bad}))
+            self.start()
+            self.assertEqual((self.bot.state["unsent"], self.bot.state["handled"]), ([], [5]))
+        self.write(self.bot.file, json.dumps({k: v for k, v in self.bot.state.items() if k != "unsent"}))    # from before
+        self.start()
+        self.assertEqual((self.bot.state["unsent"], self.bot.state["handled"]), ([], [5]))
+
+
 class NoApi(WithBot):
     """The Claude API can't be used. Nothing of this may go through the login of Claude Code; see also test_api.py."""
 
