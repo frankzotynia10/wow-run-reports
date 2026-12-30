@@ -19,8 +19,9 @@ source: tooltip
 checked: 2026-12-29
 spells: Lay on Hands
 value mana-restored: 550 mana
+value cooldown: 20 minutes
 
-Lay on Hands heals a friendly target for the paladin's own maximum health and restores 550 of the target's mana. It drains all of the paladin's remaining mana, so it is a last resort for when the tank is about to die, not an opener.
+Lay on Hands heals a friendly target for the paladin's own maximum health and restores 550 of the target's mana. It drains all of the paladin's remaining mana, so it is a last resort for when the tank is about to die, not an opener. It has a 20 minute cooldown, so it can be ready again later in the same dungeon.
 
 ## holy-divine-protection
 status: confirmed
