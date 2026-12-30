@@ -64,11 +64,11 @@ def post(url, text, file_path=None, opener=urllib.request.urlopen, sleep=time.sl
                     waited += wait
                     sleep(wait)
                     continue
-                failure = DiscordError("Discord asked us to slow down", unreachable=True, retry_after=wait)
+                failure = DiscordError("Discord is limiting requests", unreachable=True, retry_after=wait)
             elif e.code in (401, 403, 404):
-                failure = DiscordError(f"Discord does not accept the webhook (error {e.code})", unreachable=True)
+                failure = DiscordError(f"Discord rejected the webhook (error {e.code})", unreachable=True)
             elif e.code >= 500:
-                failure = DiscordError(f"Discord has a problem (error {e.code})", unreachable=True)
+                failure = DiscordError(f"Discord is having problems (error {e.code})", unreachable=True)
             else:
                 failure = DiscordError(f"Discord refused the message (error {e.code})")
         except Exception as e:    # any of these can carry the address in its text

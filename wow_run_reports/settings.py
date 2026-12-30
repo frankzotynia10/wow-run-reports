@@ -26,14 +26,14 @@ def apply(log_dir, webhook, model, sign_in, tell=""):
         data = dict(config.DEFAULTS)
     folder = log_dir.strip().strip('"').replace("\\", "/")
     if not folder or not os.path.isdir(folder):
-        return "The log folder was not found."
+        return "That folder doesn't exist."
     data.update(log_dir=folder, claude_model=model.strip())
     if webhook.strip():
         if not config.is_webhook(webhook.strip()):
-            return "That is not a Discord webhook address. It starts with https://discord.com/api/webhooks/"
+            return "That doesn't look like a Discord webhook URL. It should start with https://discord.com/api/webhooks/"
         data["discord_webhook_url"] = webhook.strip()
     if not data["discord_webhook_url"]:
-        return "Fill in the Discord webhook address."
+        return "Enter your Discord webhook URL."
     try:
         config.save(data)
         desktop.start_at_sign_in(sign_in)
@@ -84,11 +84,11 @@ def window(smoke=False, tell=""):
         if not wrong:
             root.destroy()
 
-    field(0, "Combat log folder", folder, "The Logs folder of the game.").focus()
+    field(0, "Combat log folder", folder, "The Logs folder in your WoW Forever install.").focus()
     ttk.Button(frame, text="Browse...", command=browse).grid(row=0, column=2, padx=(8, 0))
-    field(2, "Discord webhook", webhook, "An address is saved. Leave this empty to keep it." if data["discord_webhook_url"]
-          else "In Discord: channel settings, Integrations, Webhooks.", show="\u2022")
-    field(4, "Claude model", model, "Leave this empty to use the default of Claude Code.")
+    field(2, "Discord webhook", webhook, "A webhook is saved. Leave this blank to keep it." if data["discord_webhook_url"]
+          else "In Discord: Edit Channel > Integrations > Webhooks.", show="\u2022")
+    field(4, "Claude model", model, "Leave blank to use Claude Code's default.")
     if config.FROZEN:
         ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=6, column=1, sticky="w")
     ttk.Label(frame, textvariable=message, wraplength=440).grid(row=7, column=0, columnspan=3, sticky="w", pady=10)

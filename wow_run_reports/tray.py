@@ -58,7 +58,7 @@ class Controller:
                 log.error("the watcher stopped unexpectedly: %s", self.crash)
                 if self.crash != self.told_crash:    # once is enough if it keeps happening
                     self.told_crash = self.crash
-                    self.notify("The watcher stopped because of an unexpected error. It starts again in five minutes.")
+                    self.notify("Something went wrong. Trying again in five minutes.")
                 self._wait_after_crash()
 
     def _watch_once(self):
@@ -122,35 +122,35 @@ class Controller:
         elif self.quitting.is_set():
             state, headline = "paused", "stopping"
         elif entry:
-            state, headline = "writing", f"writing the report of {service.plain(entry['name'])}"
+            state, headline = "writing", f"writing the review for {service.plain(entry['name'])}"
         elif problem:
             state, headline = "problem", problem
         elif paused:
-            state, headline = "paused", "paused, finished runs are saved for later"
+            state, headline = "paused", "paused, new runs are saved for later"
         else:
             state, headline = "watching", "watching for finished runs"
         return View(state, headline, self._last(s), paused, *self._update_item(entry))
 
     def _problem(self, s):
         if self.crash:
-            return f"stopped unexpectedly ({self.crash}), starts again soon"
+            return f"stopped unexpectedly ({self.crash}), restarting soon"
         if not self.thread.is_alive():
-            return "the watcher is not running, quit and start again"
+            return "not running, quit and reopen the app"
         if self.setting_problem:
             return self.setting_problem
         if s and s.folder_missing:
-            return "the log folder cannot be opened"
+            return "can't open the combat log folder"
         if s and s.trouble:
             return f"unexpected error ({s.trouble}), see the log"
         late = next((q for q in list(s.state["queue"]) if q["told"]), None) if s else None
-        return f"the report of {service.plain(late['name'])} is late, see the log" if late else ""
+        return f"the review for {service.plain(late['name'])} is late, see the log" if late else ""
 
     def _last(self, s):
         last = s and s.state.get("last")
         if not last:
-            return "Last report: none yet"
+            return "Last review: none yet"
         at = time.strftime("%b %d %H:%M", time.localtime(last["at"]))
-        return f"Last report: {last['what']}, {service.plain(last['name'])}, {at}"
+        return f"Last review: {last['what']}, {service.plain(last['name'])}, {at}"
 
     def _update_item(self, writing):
         if not config.FROZEN:
@@ -159,7 +159,7 @@ class Controller:
             return self.updating, False
         version = self._available()
         if version and writing:
-            return f"Update available: {version} (after this report)", False
+            return f"Update available: {version} (after this review)", False
         return (f"Update available: {version}, install now" if version else "Check for updates"), True
 
     def menu(self, view):
@@ -251,9 +251,9 @@ class Controller:
             if by_hand and failure:
                 self.notify(f"Could not check for updates: {failure}.")
             elif by_hand and not version:
-                self.notify(f"You have the newest version, {__version__}.")
+                self.notify(f"You're up to date (version {__version__}).")
             elif version and (by_hand or info["told"] != version):
-                self.notify(f"Version {version} is available. To install it, choose it in the menu of this icon.")
+                self.notify(f"Version {version} is available. Right-click the tray icon to install it.")
                 info["told"] = version
             self._save_update_info(info)
             return not failure
@@ -276,8 +276,8 @@ class Controller:
         self._save_update_info(self.update_info | {"installing": ""})
         if update.number(version) and update.number(version) > update.number(__version__):
             log.error("the update to %s broke off", version)
-            self.notify(f"The update to version {version} did not work. This is still version {__version__}. "
-                        "To try again, choose the update in the menu of this icon.")
+            self.notify(f"The update to {version} failed. You're still on {__version__}. "
+                        "Right-click the tray icon to try again.")
 
     def update_clicked(self):
         job = self.install_update if self._available() else lambda: self.check_update(by_hand=True)
@@ -292,7 +292,7 @@ class Controller:
             self.updating = f"Downloading {version}..."
             installer = update.download(version, self._update_folder())
             self.gate.hold(True)
-            self.updating = f"Installing {version} after this report..."
+            self.updating = f"Installing {version} after this review..."
             while self.gate.current and not self.quitting.is_set():
                 self.quitting.wait(1)
             if self.quitting.is_set():
@@ -310,11 +310,11 @@ class Controller:
         except update.UpdateError as e:
             log.warning("update: %s", e)
             self._save_update_info(self.update_info | {"installing": ""})
-            self.notify(f"The update did not work: {e}. This version keeps running.")
+            self.notify(f"The update failed: {e}. You're still on the current version.")
         except Exception as e:
             log.error("update: %s", service.describe(e))
             self._save_update_info(self.update_info | {"installing": ""})
-            self.notify("The update did not work because of an unexpected error. This version keeps running.")
+            self.notify("The update failed. You're still on the current version.")
         finally:
             self.gate.hold(False)
             self.updating = ""
@@ -358,7 +358,7 @@ def run(lock):
             action()
         except Exception as e:
             log.error("menu: %s", service.describe(e))
-            notify("That did not work. The reason is in the log.")
+            notify("That didn't work. Open the log for details.")
 
     def refresh(shown):
         """Brings the icon up to date and returns what it shows now."""

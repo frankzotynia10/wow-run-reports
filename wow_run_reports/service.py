@@ -172,12 +172,12 @@ class Service:
         run = next((r for r in reversed(self.runs(everything=True)) if not r.raid), None)
         if not run:
             log.info("run-now: no dungeon run found")
-            self.toast("No dungeon run was found in the combat logs.")
+            self.toast("No dungeon runs found in your combat logs.")
             return False
         self.enqueue(run, by_hand=True)
         self.save()
         if is_paused(self.dir):
-            self.toast("Reports are paused. The run is saved, and its review is made when you resume.")
+            self.toast("Reviews are paused. This run is saved and will be reviewed when you resume.")
         return True
 
     # making and posting reports
@@ -209,7 +209,7 @@ class Service:
             self._drop(entry)
         except Exception as e:
             log.error("run %s: unexpected error: %s", entry["id"], describe(e))
-            self._failed(entry, "something unexpected went wrong; the details are in the program's log")
+            self._failed(entry, "something went wrong, see the app's log")
 
     def _make(self, entry):
         work = self._work(entry["id"])
@@ -244,7 +244,7 @@ class Service:
         self._note("failed", entry)
         log.warning("run %s, try %d failed: %s", entry["id"], n, reason)
         if n > len(RETRY) and not entry["told"]:
-            text = f"The run review for {plain(entry['name'])} is late: {reason}. It is saved and I will keep trying."
+            text = f"The review for {plain(entry['name'])} is delayed: {reason}. The run is saved and I'll keep trying."
             if discord_down:
                 self.toast(text)
                 entry["told"] = True
@@ -259,7 +259,7 @@ class Service:
 
     def _drop(self, entry):
         log.error("run %s: its combat log is gone; dropped", entry["id"])
-        text = f"There will be no review of {plain(entry['name'])}: its combat log was deleted before the review was made."
+        text = f"Can't review {plain(entry['name'])}: the combat log was deleted before the review was finished."
         self.state["queue"].remove(entry)
         self._note("failed", entry)
         self.save()

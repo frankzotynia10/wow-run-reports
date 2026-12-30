@@ -218,8 +218,8 @@ class Watcher(Folder):
         os.remove(path)
         for t in range(2700, 100000, 3600):
             self.at(t)
-        self.assertEqual(self.posts, [("There will be no review of Test Cavern: its combat log was deleted before the review was "
-                                       "made.", None)])
+        self.assertEqual(self.posts, [("Can't review Test Cavern: the combat log was deleted before the review was "
+                                       "finished.", None)])
         self.assertEqual(self.service.state["queue"], [])
 
     def test_a_log_that_is_deleted_later_does_not_matter(self):
@@ -251,8 +251,8 @@ class Watcher(Folder):
         self.claude_error = writer.WriterError("Claude Code is not signed in, or the sign-in has expired")
         for t in range(2700, 200000, 600):
             self.at(t)
-        self.assertEqual(self.posts, [("The run review for Test Cavern is late: Claude Code is not signed in, or the sign-in has "
-                                       "expired. It is saved and I will keep trying.", None)])
+        self.assertEqual(self.posts, [("The review for Test Cavern is delayed: Claude Code is not signed in, or the sign-in has "
+                                       "expired. The run is saved and I'll keep trying.", None)])
         self.assertLess(self.asked, 12)
         self.start()    # still there after a restart
         self.claude_error = None

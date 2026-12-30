@@ -313,20 +313,20 @@ class App(Home):
         self.run_it()
         s = self.made[0]
         self.assertEqual(self.app.view().state, "watching")
-        self.assertIn("Last report: none yet", self.items())
+        self.assertIn("Last review: none yet", self.items())
         s.state["last"] = {"what": "posted", "name": "Test Cavern", "at": time.mktime((2030, 1, 5, 21, 7, 0, 0, 0, -1))}
-        self.assertIn("Last report: posted, Test Cavern, Jan 05 21:07", self.items())
+        self.assertIn("Last review: posted, Test Cavern, Jan 05 21:07", self.items())
         self.app.toggle_pause()
         self.assertEqual(self.app.view().state, "paused")
         self.assertIn("Resume", self.items())
         self.app.gate.enter({"name": "Test Cavern"})
-        self.assertEqual((self.app.view().state, self.app.view().headline), ("writing", "writing the report of Test Cavern"))
+        self.assertEqual((self.app.view().state, self.app.view().headline), ("writing", "writing the review for Test Cavern"))
         self.app.gate.leave()
         s.state["queue"] = [{"name": "Test Cavern", "told": True}]
         self.assertEqual(self.app.view().state, "problem")
         s.state["queue"] = []
         s.folder_missing = True
-        self.assertIn("log folder", self.app.view().headline)
+        self.assertIn("combat log folder", self.app.view().headline)
         s.folder_missing, s.trouble = False, "OSError at x.py:1"
         self.assertIn("OSError", self.app.view().tooltip)
         s.trouble = ""
@@ -443,7 +443,7 @@ class App(Home):
             self.assertTrue(self.app.check_update())
             self.assertEqual(self.said, [])
             self.app.check_update(by_hand=True)
-        self.assertIn("newest", self.said.pop())
+        self.assertIn("up to date", self.said.pop())
         self.assertFalse(self.app.update_due())
         self.app.now = lambda: 1000000 + 86401
         self.assertTrue(self.app.update_due())
@@ -459,7 +459,7 @@ class App(Home):
         self.assertEqual(len(self.said), 1)    # told once
         self.assertIn("Update available: 99.0.0, install now", self.items())
         self.app.gate.enter({"name": "Test Cavern"})
-        self.assertIsNone(self.items()["Update available: 99.0.0 (after this report)"])
+        self.assertIsNone(self.items()["Update available: 99.0.0 (after this review)"])
         self.app.gate.leave()
         again = tray.Controller(self.app.lock, self.said.append)    # known right after a restart
         self.assertEqual(again._available(), "99.0.0")
@@ -495,7 +495,7 @@ class App(Home):
             return mock.Mock(poll=lambda: None)
         job = threading.Thread(target=self.install, args=(installer,))
         job.start()
-        self.until(lambda: "after this report" in self.app.updating, "the wait")
+        self.until(lambda: "after this review" in self.app.updating, "the wait")
         time.sleep(0.1)
         self.assertEqual(started, [])
         self.app.gate.leave()
@@ -509,7 +509,7 @@ class App(Home):
                                 (None, update.UpdateError("the installer does not match its SHA-256"))):
             called = self.install(start, download)
             self.assertEqual(called.called, download == "x")
-            self.assertIn("did not work", self.said.pop())
+            self.assertIn("update failed", self.said.pop())
             self.assertEqual((self.app.updating, self.app.gate.enter(None)), ("", True))
             self.assertEqual(self.app._read_update_info()["installing"], "")    # already told
 
@@ -522,7 +522,7 @@ class App(Home):
         again.tell_failed_update()
         again.tell_failed_update()
         self.assertEqual(len(self.said), 1)
-        self.assertIn("The update to version 99.0.0 did not work", self.said.pop())
+        self.assertIn("The update to 99.0.0 failed", self.said.pop())
         self.install(installer)
         self.patch(tray, __version__="99.0.0")
         tray.Controller(self.app.lock, self.said.append).tell_failed_update()    # this time it worked
@@ -581,9 +581,9 @@ class Pystray(App):
         self.assertFalse(self.app.thread.is_alive())
         menu = next(s for s in shown if isinstance(s, dict))
         self.assertTrue(menu["Watching for finished runs"].default)
-        self.assertIn("That did not work. The reason is in the log.", shown)
+        self.assertIn("That didn't work. Open the log for details.", shown)
         self.assertIn(("watcher still busy", False), shown)
-        self.assertTrue([s for s in shown if isinstance(s, str) and "99.0.0 did not work" in s])
+        self.assertTrue([s for s in shown if isinstance(s, str) and "99.0.0 failed" in s])
 
     @unittest.skipUnless(PIL, "Pillow is not installed")
     def test_icons_differ_by_shape_and_keep_the_mark(self):
@@ -627,10 +627,10 @@ class Settings(Home):
     def test_saving(self):
         config.save({**config.DEFAULTS, "outside_minutes": 7})
         os.makedirs(self.data)
-        self.assertIn("log folder", settings.apply("/no/such/folder", URL, "", True))
+        self.assertIn("That folder doesn't exist", settings.apply("/no/such/folder", URL, "", True))
         self.assertIn("webhook", settings.apply(self.dir, "", "", True))
         wrong = settings.apply(self.dir, "https://example.com/webhooks/very-secret", "", True)
-        self.assertIn("not a Discord webhook", wrong)
+        self.assertIn("look like a Discord webhook", wrong)
         self.assertNotIn("secret", wrong)
         self.assertEqual((self.sign_in, config.read()["log_dir"]), ([], config.DEFAULTS["log_dir"]))
         self.assertEqual(settings.apply(f' "{self.dir}" ', f" {URL} ", " opus ", False), "")
@@ -730,7 +730,7 @@ class Updates(Folder):
         pages = {base: b"setup", base + ".sha256": hashlib.sha256(b"setup").hexdigest().encode()}
         with mock.patch.object(update, "MAX_SIZE", 4), self.assertRaises(update.UpdateError) as e:
             update.download("99.0.0", folder, self.web(pages))
-        self.assertIn("too big", str(e.exception))
+        self.assertIn("larger than expected", str(e.exception))
         self.assertFalse(os.path.exists(folder))
 
     def test_redirects_stay_on_https(self):
@@ -879,7 +879,7 @@ class Installing(Home):
             new = self.write(os.path.join(self.dir, "Start menu.lnk"), "starts the app")
             code, text = self.move(button=new)
             self.assertEqual((code, self.read(old), os.path.exists(self.config)), (0, "starts the app", True))
-            self.assertIn("keeps working", text)
+            self.assertIn("will keep working", text)
             self.assertNotIn("PROBLEM", text)
         self.assertEqual([f for f in os.listdir(self.old) if "lnk" in f], ["Review latest run.lnk"])
 
@@ -930,7 +930,7 @@ class Installing(Home):
         code, text = self.move(sleep=lambda s: None)
         lock.release()
         self.assertEqual(code, 1)
-        self.assertIn("did not stop", text)
+        self.assertIn("still running", text)
         self.assertTrue(os.path.exists(self.shortcut))    # so it can be tried again
         self.assertFalse(os.path.exists(self.config))
         self.assertEqual(self.move()[0], 0)

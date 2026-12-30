@@ -51,7 +51,7 @@ Source: "build\app\WoWRunReports\*"; DestDir: "{app}"; Flags: ignoreversion recu
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Parameters: "tray"; Comment: "Posts a review after each dungeon run"
-Name: "{userprograms}\Review latest run"; Filename: "{app}\{#AppExe}"; Parameters: "run-now"; Comment: "Reviews the latest dungeon run now"
+Name: "{userprograms}\Review latest run"; Filename: "{app}\{#AppExe}"; Parameters: "run-now"; Comment: "Reviews your latest dungeon run now"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "tray"; Description: "Start {#AppName}"; Flags: postinstall nowait skipifsilent; Check: IsSetUp
@@ -106,24 +106,25 @@ begin
   IsUpdate := HasSettings and RegKeyExists(HKCU, UninstallKey);
   FindOldSetup;
   if (OldFolder <> '') and not HasSettings then
-    CreateOutputMsgPage(wpWelcome, 'Your current setup', 'It is taken over, so there is nothing to fill in.',
-      'The run review watcher already runs on this computer, from this folder:' + #13#10 + #13#10 + OldFolder + #13#10 + #13#10 +
-      'It is stopped, and its settings, waiting reviews, history and changed rules are copied to the installed program. ' +
-      'The shortcut "Review latest run" in it will open the installed program, so a Stream Deck button keeps working. ' +
-      'If it is making a review right now, the installation waits until that is done. Nothing else in the folder is changed.');
+    CreateOutputMsgPage(wpWelcome, 'Upgrade your existing setup', 'Setup found an earlier version on this PC.',
+      'Found in:' + #13#10 + OldFolder + #13#10 + #13#10 +
+      'Your settings, history and custom rules will be moved to the new app, and the old version will be turned off. ' +
+      'Your Stream Deck button will keep working.' + #13#10 + #13#10 +
+      'If a review is being written right now, Setup will wait for it to finish.' + #13#10 + #13#10 +
+      'Click Next to continue.');
 
-  FolderPage := CreateInputDirPage(wpWelcome, 'Combat log folder', 'Where does the game keep its combat logs?',
-    'This is the Logs folder of World of Warcraft: Forever. The logs are only read, never changed.', False, '');
+  FolderPage := CreateInputDirPage(wpWelcome, 'Combat log folder', 'Where are your combat logs?',
+    'Choose the Logs folder inside your World of Warcraft: Forever install. Your logs are never changed.', False, '');
   FolderPage.Add('');
   FolderPage.Values[0] := 'D:\battle.net\World of Warcraft\_forever_\Logs';
 
-  WebhookPage := CreateInputQueryPage(FolderPage.ID, 'Discord webhook', 'Where should the reviews be posted?',
-    'In Discord, open the settings of the channel, then Integrations, then Webhooks. Create one and copy its address.' + #13#10 +
-    'Anyone who has the address can post in the channel, so it stays hidden here and is only saved on this computer.');
-  WebhookPage.Add('Webhook address:', True);
+  WebhookPage := CreateInputQueryPage(FolderPage.ID, 'Discord webhook', 'Where should reviews be posted?',
+    'In Discord, go to Edit Channel > Integrations > Webhooks, create a webhook and copy its URL.' + #13#10 +
+    'Keep the URL private: anyone who has it can post in your channel. It is only saved on this PC.');
+  WebhookPage.Add('Webhook URL:', True);
 
-  ResultPage := CreateOutputMsgMemoPage(wpInstalling, 'Checks', 'Is everything there that the reviews need?',
-    'A line with PROBLEM says what to do. You can do that later: the program picks it up by itself.', '');
+  ResultPage := CreateOutputMsgMemoPage(wpInstalling, 'Setup check', 'Checking that everything is ready.',
+    'Anything marked PROBLEM needs fixing before reviews can be posted. You can finish Setup now and fix it later.', '');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -150,10 +151,10 @@ begin
   if WizardSilent then
     Exit;
   if (CurPageID = FolderPage.ID) and not DirExists(FolderPage.Values[0]) then
-    Result := MsgBox('This folder does not exist (yet). Use it anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES
+    Result := MsgBox('That folder doesn''t exist. Use it anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES
   else if (CurPageID = WebhookPage.ID) and not IsWebhook(Trim(WebhookPage.Values[0])) then
   begin
-    MsgBox('That is not a Discord webhook address. It starts with https://discord.com/api/webhooks/', mbError, MB_OK);
+    MsgBox('That doesn''t look like a Discord webhook URL. It should start with https://discord.com/api/webhooks/', mbError, MB_OK);
     Result := False;
   end;
 end;
@@ -176,7 +177,7 @@ begin
   if StopProgram then
     WasStopped := FileExists(ExpandConstant('{app}\{#AppExe}'))
   else
-    Result := '{#AppName} did not stop. Quit it from its icon near the clock, then try again.';
+    Result := '{#AppName} is still running. Right-click its tray icon, choose Quit, then try again.';
 end;
 
 { Moves the parts of the program from one folder to another. A part that is not there is skipped. }
@@ -205,7 +206,7 @@ begin
     Exit;
   IsAside := True;
   if not ForceDirectories(Old) or not MoveProgram(ExpandConstant('{app}'), Old) then
-    RaiseException('The files of the last version are in use. Close everything that uses them, then try again.');
+    RaiseException('Some files from the previous version are still in use. Close {#AppName} and try again.');
 end;
 
 procedure SetUp;
@@ -235,10 +236,10 @@ begin
   end;
   try
     if not SaveStringsToUTF8File(AnswersFile, Answers, False) then
-      Text := 'The answers could not be passed on to the program.'
+      Text := 'Setup could not save your settings.'
     else if not Exec(ExpandConstant('{app}\wrr.exe'), 'setup "' + AnswersFile + '" "' + ResultFile + '"', '', SW_HIDE,
                      ewWaitUntilTerminated, Code) then
-      Text := 'The program could not be started: ' + SysErrorMessage(Code)
+      Text := 'The app could not be started: ' + SysErrorMessage(Code)
     else
     begin
       if LoadStringsFromFile(ResultFile, Lines) then
@@ -246,7 +247,7 @@ begin
           Text := Text + Lines[I] + #13#10;
       SetUpDone := Code = 0;
       if not SetUpDone and (Text = '') then
-        Text := 'The program stopped with code ' + IntToStr(Code) + ' before it could say why. Run the installer again.';
+        Text := 'Setup stopped unexpectedly (code ' + IntToStr(Code) + '). Run the installer again.';
     end;
   finally
     if not DeleteFile(AnswersFile) and FileExists(AnswersFile) then
@@ -260,7 +261,7 @@ begin
   else
   begin
     Log('The settings could not be made: ' + Text);
-    SuppressibleMsgBox('The program is installed, but not set up:' + #13#10 + #13#10 + Text, mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('{#AppName} was installed, but setup did not finish:' + #13#10 + #13#10 + Text, mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -270,7 +271,7 @@ begin
   begin
     IsAside := False;
     DelTree(ExpandConstant('{app}\old'), True, True, True);
-    WizardForm.StatusLabel.Caption := 'Setting up. If the old watcher is making a review, this waits until that is done.';
+    WizardForm.StatusLabel.Caption := 'Finishing setup. This can take a while if a review is being written.';
     WizardForm.FilenameLabel.Caption := '';
     SetUp;
     WasStopped := ExpandConstant('{param:RELAUNCH|0}') = '1';
@@ -299,8 +300,8 @@ begin
     if MoveProgram(ExpandConstant('{app}\old'), ExpandConstant('{app}')) then
       DelTree(ExpandConstant('{app}\old'), True, True, True)
     else if ExpandConstant('{param:RELAUNCH|0}') = '1' then    { the user is waiting for the program to come back }
-      MsgBox('The update of {#AppName} broke off and the last version could not be put back. Download the installer from ' +
-             '{#AppUrl}/releases and run it. Your settings and history are still there.', mbError, MB_OK);
+      MsgBox('The {#AppName} update failed and the previous version could not be restored. Download the installer from ' +
+             '{#AppUrl}/releases and run it. Your settings and history are safe.', mbError, MB_OK);
   end;
   { After an update, and also when an installation broke off: the watcher must not stay stopped. }
   if WasStopped then
@@ -313,7 +314,7 @@ begin
   begin
     if not StopProgram then
     begin
-      SuppressibleMsgBox('{#AppName} did not stop. Quit it from its icon near the clock, then try again.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('{#AppName} is still running. Right-click its tray icon, choose Quit, then try again.', mbError, MB_OK, IDOK);
       Abort;
     end;
     RegDeleteValue(HKCU, RunKey, RunName);
@@ -322,8 +323,8 @@ begin
   begin
     DelTree(UserData + '\updates', True, True, True);
     if DirExists(UserData) and not UninstallSilent then
-      if MsgBox('Also delete your settings, history and own rules?' + #13#10 + #13#10 +
-                'Choose No to keep them for a later installation. They include the Discord webhook address.',
+      if MsgBox('Delete your settings, history and custom rules too?' + #13#10 + #13#10 +
+                'Choose No to keep them in case you reinstall. They include your Discord webhook URL.',
                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         DelTree(UserData, True, True, True);
   end;

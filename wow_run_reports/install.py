@@ -33,7 +33,7 @@ def run(answers_file, result_file, checks, sleep=None):
         write(result_file, str(e), "utf-8-sig")
         return 1
     except Exception as e:
-        write(result_file, f"Something unexpected went wrong ({service.describe(e)}).", "utf-8-sig")
+        write(result_file, f"Something went wrong ({service.describe(e)}).", "utf-8-sig")
         return 1
     if answers.get("first") == "1":
         text += checks()
@@ -93,7 +93,7 @@ def working_folder(shortcut):
         return ""
     except (OSError, ValueError, struct.error):
         # Removing it unread could leave the old watcher running next to the new one.
-        raise InstallError(f"The shortcut of the old setup could not be read, so it was left alone: {shortcut}. "
+        raise InstallError(f"Setup could not read the old version's startup shortcut: {shortcut}. "
                            "Delete it, sign out of Windows and back in, then run the installer again.") from None
 
 
@@ -111,10 +111,10 @@ def take_over(old, new, **more):
     if os.path.exists(os.path.join(data, "watcher.lock")):
         lock = service.stop_watcher(data, STOP_OLD, **more)
         if not lock:
-            raise InstallError("The old watcher did not stop. Sign out of Windows and back in, then run the installer again.")
+            raise InstallError("The old version is still running. Sign out of Windows and back in, then run the installer again.")
     try:
         if not new:
-            return ["The old setup in the git folder was stopped. Your settings here were kept."]
+            return ["The old version was turned off. Your current settings were kept."]
         copy_data(data, os.path.join(config.HOME, "data"))
         kept = copy_rules(os.path.join(old, "rules"))
         # Last, because from then on the new setup counts as complete.
@@ -122,13 +122,13 @@ def take_over(old, new, **more):
     finally:
         if lock:
             lock.release()
-    text = [f"The settings, the queue and the history of the old setup were taken over from {old}."]
+    text = [f"Your settings, queued runs and history were copied from {old}."]
     if not settings:
-        text = ["The queue and the history of the old setup were taken over, but its config.json could not be read. "
-                "Open Settings from the tray icon and fill them in."]
+        text = ["Your queued runs and history were copied, but the old config.json could not be read. "
+                "Open Settings from the tray icon and enter your settings again."]
     if kept:
-        text.append(f"Rules you had changed, now in your own rules folder: {', '.join(kept)}.")
-    text.append("That folder is no longer used.")
+        text.append(f"Your custom rules were copied: {', '.join(kept)}.")
+    text.append("The old folder is no longer used.")
     return text
 
 
@@ -143,11 +143,10 @@ def repoint(old, new):
     try:
         shutil.copyfile(new, old + ".tmp")
         os.replace(old + ".tmp", old)
-        return ["The shortcut \"Review latest run\" in it now opens the installed program, so a Stream Deck button that uses it "
-                "keeps working."]
+        return ["Your \"Review latest run\" shortcut now opens the new app, so your Stream Deck button will keep working."]
     except OSError:
-        return [f"PROBLEM The shortcut {old} could not be changed. It still opens the old program, which posts reviews twice. "
-                "Delete it. If a Stream Deck button uses it, choose \"Review latest run\" from the Start menu there instead."]
+        return [f"PROBLEM The shortcut {old} could not be updated and still opens the old version, which would post reviews twice. "
+                "Delete it, then point your Stream Deck button at \"Review latest run\" in the Start menu."]
 
 
 def copy_data(old, new):

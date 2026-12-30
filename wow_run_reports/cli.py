@@ -65,7 +65,7 @@ def watch(settings):
         return 1
     except OSError as e:    # without a console nobody would notice
         log.error("the watcher cannot work with its data folder: %s", service.describe(e))
-        service.show_toast("The watcher stopped: its data folder cannot be read or written. Run doctor to find out more.")
+        service.show_toast("WoW run reports stopped because it can't use its data folder. Run doctor for details.")
         return 1
     finally:
         lock.release()
@@ -78,7 +78,7 @@ def tray():
     lock = service.Lock(folder)
     if not lock.take():
         say("Already running.")
-        service.show_toast("WoW run reports is already running. Look for its icon near the clock.")
+        service.show_toast("WoW run reports is already running. Look for its icon in the system tray.")
         return 0
     start_log(folder)
     log.info("version %s", __version__)
@@ -91,7 +91,7 @@ def tray():
         return 1
     except Exception as e:
         log.error("the tray icon stopped: %s", service.describe(e))
-        service.show_toast("WoW run reports stopped because of an unexpected error. Start it again from the Start menu.")
+        service.show_toast("WoW run reports stopped unexpectedly. Reopen it from the Start menu.")
         return 1
     # The lock is not released here: Windows does that when the process is gone, and the installer waits for that.
     return 0
@@ -119,13 +119,13 @@ def run_now(settings, args):
     lock = service.Lock(settings["data_dir"])
     if not lock.take():
         service.make_request(settings["data_dir"], "run-now")
-        say("Asked the watcher to review the latest run. It shows up in Discord in a few minutes.")
+        say("Reviewing your latest run. It will be in Discord in a few minutes.")
         return 0
     if config.FROZEN:    # let the app do it, so there is an icon that shows how it goes
         lock.release()
         service.make_request(settings["data_dir"], "run-now")
         desktop.launch("tray")
-        say("Started WoW run reports to review the latest run. It shows up in Discord in a few minutes.")
+        say("Reviewing your latest run. It will be in Discord in a few minutes.")
         return 0
     try:
         s = service.Service(settings)
@@ -134,7 +134,7 @@ def run_now(settings, args):
         s.work_queue()
         left = s.state["queue"]
         if left and service.is_paused(settings["data_dir"]):
-            say("Reports are paused. The run is in the queue.")
+            say("Reviews are paused. This run is queued.")
         else:
             say("The run is still in the queue; see data/wrr.log." if left else "Posted.")
         return 1 if left else 0
@@ -156,7 +156,7 @@ def trial(settings, args):
         return 1
     found = [r for r in logs.group_runs(visits, settings["outside_minutes"] * 60, settings["stale_minutes"] * 60) if not r.raid]
     if not found:
-        say("No dungeon run was found.")
+        say("No dungeon runs found.")
         return 1
     out = os.path.abspath(args.out or os.path.join(config.HOME, "out"))
     os.makedirs(out, exist_ok=True)
@@ -209,12 +209,12 @@ def checks(settings):
     try:
         yield True, f"Log folder found, {len(logs.log_files(settings['log_dir']))} combat logs in it"
     except OSError:
-        yield False, "The log folder cannot be opened. Check it in Settings."
+        yield False, "Can't open the combat log folder. Check it in Settings."
     yield (True, "Discord webhook is set") if settings["discord_webhook_url"] else \
-        (False, "There is no Discord webhook yet. Fill it in under Settings.")
+        (False, "No Discord webhook is set. Add it in Settings.")
     problems = rules.load()[1]
     yield (False, f"{len(problems)} problems in the rules files. Run: check-rules") if problems else \
-        (True, "Rules files read without problems")
+        (True, "Rules files are OK")
 
 
 def line(ok, text): return f"{'note   ' if ok is None else 'ok     ' if ok else 'PROBLEM'} {text}"
