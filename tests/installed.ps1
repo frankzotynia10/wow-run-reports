@@ -35,7 +35,10 @@ function Install($log, [string[]]$more, $code = 0, $file = $Setup) {
     Assert (-not (Select-String -Path "$work\$log" -SimpleMatch -Pattern $secret)) 'the webhook is not in the setup log'
 }
 function Get-SignIn { (Get-ItemProperty $runKey).WoWRunReports }
-function Get-LogCount($text) { @(Select-String -Path "$user\data\wrr.log" -SimpleMatch -Pattern $text -ErrorAction SilentlyContinue).Count }
+function Get-LogCount($text) {
+    if (-not (Test-Path "$user\data\wrr.log")) { return 0 }    # a missing file ends the script, whatever ErrorAction says
+    @(Select-String -Path "$user\data\wrr.log" -SimpleMatch -Pattern $text).Count
+}
 function Uninstall {
     $p = Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
     $p.WaitForExit()
