@@ -1,0 +1,10 @@
+{
+  "log_dir": "D:/battle.net/World of Warcraft/_forever_/Logs",
+  "discord_webhook_url": "",
+  "outside_minutes": 10,
+  "stale_minutes": 30,
+  "claude_path": "",
+  "claude_model": "",
+  "browser_path": "",
+  "data_dir": ""
+}
