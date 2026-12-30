@@ -30,7 +30,7 @@ function Install($log, [string[]]$more) {
     $null = $p.Handle    # without this there is no exit code later
     if (-not $p.WaitForExit(300000)) { throw "FAILED: the installer does not end, see $log" }
     Assert ($p.ExitCode -eq 0) "installer ended with 0 ($log)"
-    Assert (-not (Select-String -Path "$work\$log" -SimpleMatch $secret)) 'the webhook is not in the setup log'
+    Assert (-not (Select-String -Path "$work\$log" -SimpleMatch -Pattern $secret)) 'the webhook is not in the setup log'
 }
 function Uninstall {
     $p = Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
@@ -72,12 +72,12 @@ try {
 
     Write-Host "`n== The tray program"
     Start-Process "$programs\WoW run reports.lnk"
-    Wait-Until { (Test-Path "$user\data\wrr.log") -and (Select-String "$user\data\wrr.log" -SimpleMatch 'watching for') } 'it watches'
+    Wait-Until { (Test-Path "$user\data\wrr.log") -and (Select-String -Path "$user\data\wrr.log" -SimpleMatch -Pattern 'watching for') } 'it watches'
     Start-Sleep 15
     Assert ((Get-App).Count -eq 1) 'it stays alive'
     Start-Process "$app\WoWRunReports.exe" -Wait
     Assert ((Get-App).Count -eq 1) 'a second start does not make a second copy'
-    Assert (-not (Select-String "$user\data\wrr.log" -Pattern ' (ERROR|WARNING) ')) 'nothing is wrong in its log'
+    Assert (-not (Select-String -Path "$user\data\wrr.log" -Pattern ' (ERROR|WARNING) ')) 'nothing is wrong in its log'
 
     Write-Host "`n== An update over itself while it runs"
     $before = (Get-App)[0].Id
@@ -87,15 +87,15 @@ try {
     Wait-Until { (Get-App).Count -eq 1 -and (Get-App)[0].Id -ne $before } 'the new one was started'
     Assert ((Get-FileHash "$user\config.json").Hash -eq $settings) 'the settings are the same'
     Assert (Test-Path "$user\rules\mine.txt") 'the own rules folder is the same'
-    Wait-Until { @(Select-String "$user\data\wrr.log" -SimpleMatch 'watching for').Count -eq 2 } 'it watches again'
+    Wait-Until { @(Select-String -Path "$user\data\wrr.log" -SimpleMatch -Pattern 'watching for').Count -eq 2 } 'it watches again'
     Assert ((Wrr stop --wait 60) -eq 0) 'it can be stopped'
     Wait-Until { (Get-App).Count -eq 0 } 'it has ended' 10
 
     Write-Host "`n== Removing it while it runs"
     Start-Process "$app\WoWRunReports.exe"
-    Wait-Until { @(Select-String "$user\data\wrr.log" -SimpleMatch 'watching for').Count -eq 3 } 'it runs'
+    Wait-Until { @(Select-String -Path "$user\data\wrr.log" -SimpleMatch -Pattern 'watching for').Count -eq 3 } 'it runs'
     Uninstall
-    Assert (-not (Select-String "$user\data\wrr.log" -Pattern 'posted|queued')) 'nothing was posted'
+    Assert (-not (Select-String -Path "$user\data\wrr.log" -Pattern 'posted|queued')) 'nothing was posted'
     Remove-Item $user -Recurse -Force
 
     Write-Host "`n== Taking over from a git clone"
@@ -115,7 +115,7 @@ try {
     $link.WorkingDirectory = $clone
     $link.Save()
     $old = Start-Process $pythonw "`"$clone\wrr.py`" watch" -WorkingDirectory $clone -PassThru
-    Wait-Until { (Test-Path "$clone\data\wrr.log") -and (Select-String "$clone\data\wrr.log" -SimpleMatch 'watching for') } 'the old one runs'
+    Wait-Until { (Test-Path "$clone\data\wrr.log") -and (Select-String -Path "$clone\data\wrr.log" -SimpleMatch -Pattern 'watching for') } 'the old one runs'
     Install 'takeover.log' @()
     Wait-Until { $old.HasExited } 'the old one has stopped' 10
     Assert (-not (Test-Path $startup)) 'the old shortcut is gone'
