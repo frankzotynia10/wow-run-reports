@@ -3,8 +3,10 @@ import datetime
 import os
 import re
 
-from . import config
+from . import classes, config
 
+# hunter, druid-bear and so on. A file with another name is never used for a player.
+SCOPES = {*classes.CLASS_SPELLS, *(f"{c}-{s}" for c, specs in classes.SPEC_SPELLS.items() for s in specs)}
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 LOCAL_SOURCES = ("combat log", "tooltip", "player")
 FOLDER = os.path.join(config.ROOT, "rules")    # these ship with the program
@@ -17,7 +19,8 @@ with a new id is added. Rules that you do not have here keep coming from the pro
 you want to change.
 
 Make a text file named after the class, or the class and spec, that ends in .md: hunter.md or
-druid-bear.md. The program's own files are good examples:
+druid-bear.md. A new rule is used for that class or spec. A rule that replaces one of the program's is
+used for the same players as before, whatever the file is called. The program's own files are good examples:
 
   {folder}
 
@@ -74,22 +77,31 @@ def parse(text, where=""):
 
 
 def load(folder=None):
-    """Returns ({file name without .md: [rules]}, problems).
+    """Returns ({file name in lower case without .md: [rules]}, problems).
 
-    Without a folder: the program's rules with the user's on top. A rule of the user's replaces the program's rule
-    with the same id, in whatever file it is.
+    Without a folder: the program's rules with the user's on top. A rule of the user's takes the place of the program's
+    rule with the same id, in whatever file it is.
     """
+    files, problems = _read(folder or FOLDER)
+    problems += _never_used(files)
     if folder:
-        return _read(folder)
-    files, problems = _read(FOLDER)
+        return files, problems
     if os.path.normcase(os.path.abspath(OWN)) == os.path.normcase(os.path.abspath(FOLDER)):
         return files, problems
     own, bad = _read(OWN)
-    ids = {r["id"] for found in own.values() for r in found}
-    files = {name: [r for r in found if r["id"] not in ids] for name, found in files.items()}
-    for name, found in own.items():
-        files[name] = found + files.get(name, [])
-    return files, problems + [f"your {p}" for p in bad]
+    mine = {r["id"]: r for found in own.values() for r in found}
+    shipped = {r["id"] for found in files.values() for r in found}
+    files = {name: [mine.get(r["id"], r) for r in found] for name, found in files.items()}
+    new = {name: [r for r in found if r["id"] not in shipped] for name, found in own.items()}
+    for name, found in new.items():
+        if found:
+            files[name] = found + files.get(name, [])
+    return files, problems + [f"your {p}" for p in bad + _never_used(new)]
+
+
+def _never_used(files):
+    return [f"{name}.md: {r['id']}: never used, because the file is not named after a class or spec, such as hunter.md "
+            "or druid-bear.md" for name, found in files.items() if name not in SCOPES for r in found]
 
 
 def prepare_own():
@@ -105,7 +117,7 @@ def prepare_own():
 def _read(folder):
     files, problems, seen = {}, [], {}
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        if not name.endswith(".md") or name.lower() == "readme.md":
+        if not name.lower().endswith(".md") or name.lower() == "readme.md":
             continue
         try:
             with open(os.path.join(folder, name), encoding="utf-8") as f:
@@ -123,7 +135,7 @@ def _read(folder):
             else:
                 seen[r["id"]] = name
                 kept.append(r)
-        files[name[:-3]] = kept
+        files.setdefault(name[:-3].lower(), []).extend(kept)
     return files, problems
 
 

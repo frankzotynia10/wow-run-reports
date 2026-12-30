@@ -30,8 +30,10 @@ Run the installer. It finds the old watcher through its shortcut in the Startup 
 settings, the queue, the history and the rules you changed. Reviews that were already posted are not posted again. If a
 review is being written, the installer waits for it, which can take up to an hour.
 
-The old folder is left as it is and is no longer used. If a Stream Deck button opens `Review latest run.lnk` in it,
-point the button at the new shortcut (see below). The old one still works, and would post reviews twice.
+The old folder is no longer used. Only its `Review latest run.lnk` is changed: it now opens the installed app, so a
+Stream Deck button that uses it keeps working as long as you keep that file. If the installer says that it could not
+change the shortcut, delete it and point the button at the new one (see below), or you get reviews twice. Do not run
+`install.ps1` in the old folder again: that brings the old watcher back.
 
 ## The icon
 
@@ -65,14 +67,18 @@ Once a day the app asks GitHub if there is a new release. It never installs one 
 the menu. It then downloads the installer, compares it with the SHA-256 of the release, waits for a report that is
 being written, and restarts as the new version. Your settings, history and rules stay as they are.
 
+If an update breaks off, the old version is put back, starts again and tells you. If the app does not come back at all, for
+example because the power went off during the update, download the installer and run it.
+
 The check sends nothing about you or your computer. The SHA-256 protects against a broken download, not against someone
 who can change the release itself.
 
 ## Your own rules
 
 The app comes with the rules in `rules/`. To change one, open "Rules folder" in the menu and put it in a file there. A
-rule with the same id replaces the app's rule, and a new id is added. Everything else keeps coming from the app, so
-updated rules still reach you. The format is in [rules/README.md](rules/README.md). No restart needed.
+rule with the same id replaces the app's rule for the same players, whatever the file is called. A new id is added for
+the class or spec that the file is named after. Everything else keeps coming from the app, so updated rules still reach
+you. The format is in [rules/README.md](rules/README.md). No restart needed.
 
 ## Daily use
 
@@ -82,7 +88,8 @@ There is nothing to do. The review shows up in Discord a few minutes after a run
   Going back in sooner continues the same run, unless the dungeon was reset. If you take a longer break inside and
   then pull another boss, a new review of the whole run follows.
 - A run needs at least one boss pull. Raids are skipped.
-- To remove the app: Windows Settings, Apps. It asks whether to delete your settings and history too.
+- To remove the app: Windows Settings, Apps. It asks whether to delete your settings and history too. If you keep them, a
+  later installation uses them again and only asks about starting at sign-in.
 
 ## Settings
 
@@ -143,8 +150,9 @@ python3 wrr.py run-now --no-post --log LOGFILE --out out/dec27 --previous out/de
 The last one makes a report from one log without posting it. It uses the real Claude Code and a browser.
 Never commit combat logs: they hold the names of other players.
 
-Running from source needs Python 3.11 or newer. It keeps `config.json` (start from `config.example.json`), `data` and the
-rules in the clone, apart from an installed app. Do not let both watch the same logs, or every review is posted twice.
+Running from source needs Python 3.11 or newer. It keeps `config.json` (start from `config.example.json`), `data` and
+the rules in the clone, apart from an installed app, and leaves starting at sign-in to that app. Do not let both watch
+the same logs, or every review is posted twice.
 
 ```
 python -m pip install -r requirements.txt    # only for the icon
@@ -153,7 +161,8 @@ python wrr.py watch                          # the same without an icon; needs n
 ```
 
 `installer\build.ps1` builds the installer on Windows. GitHub Actions does that for every pull request, then installs,
-uses, updates and removes it (`tests/installed.ps1`). The installer and a sample PDF are attached to each run.
+uses, updates and removes it (`tests/installed.ps1`). For the updates it also builds an older version that looks for
+releases on the build server instead of GitHub (`tests/older.py`). The installer and a sample PDF are attached to each run.
 
 ### Making a release
 

@@ -53,9 +53,12 @@ class Rules(unittest.TestCase):
             for name in ("druid-bear.md", "hunter.md", "README.md"):
                 with open(os.path.join(d, name), "w") as f:
                     f.write(GOOD if name != "hunter.md" else GOOD.replace("bear-roar", "hunter-roar"))
+            with open(os.path.join(d, "notes.md"), "w") as f:
+                f.write(GOOD.split("## bear-roar")[0].replace("bear-swipe", "some-rule"))
             files, problems = rules.load(d)
-        self.assertEqual(sorted(files), ["druid-bear", "hunter"])
-        self.assertEqual(len(problems), 1)    # bear-swipe is in both files
+        self.assertEqual(sorted(files), ["druid-bear", "hunter", "notes"])
+        self.assertEqual(len(problems), 2)    # bear-swipe is in both files, and nobody is called notes
+        self.assertIn("notes.md: some-rule: never used", problems[1])
         self.assertEqual(len(rules.for_spec(files, "druid", "bear")), 2)
         self.assertEqual([r["id"] for r in rules.for_spec(files, "hunter", "")], ["hunter-roar"])
         self.assertEqual(rules.for_spec(files, "", ""), [])

@@ -43,8 +43,10 @@ def open_path(path):
         subprocess.Popen(["xdg-open", path])
 
 
+# Starting at sign-in belongs to the installed app. A copy that runs from source must not take its place.
+
 def starts_at_sign_in():
-    if not WINDOWS:
+    if not WINDOWS or not config.FROZEN:
         return False
     import winreg
     try:
@@ -56,7 +58,7 @@ def starts_at_sign_in():
 
 
 def start_at_sign_in(on):
-    if not WINDOWS:
+    if not WINDOWS or not config.FROZEN:
         return
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:

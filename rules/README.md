@@ -5,15 +5,16 @@ about how a spell works comes out as a question. The files are read fresh for ev
 needs a restart.
 
 These files ship with the app. In the installed app, do not edit them: an update replaces them. Put your
-own rules in `%LOCALAPPDATA%\WoW run reports\rules` ("Rules folder" in the menu of the icon). A rule there
-with the same id is used instead of the one here, also when it is in a file with another name, and a new
-id is added. If your version has a mistake in it, the one here is used. To stop a rule from being stated
-as a fact, copy it and set its status to `unconfirmed`. When running from source there is only this folder.
+own rules in `%LOCALAPPDATA%\WoW run reports\rules` ("Rules folder" in the menu of the icon). A rule
+there with the same id is used instead of the one here, for the same class or spec, also when it is in a
+file with another name. A new id is added, and needs a file with one of the names below. If your version
+has a mistake in it, the one here is used. To stop a rule from being stated as a fact, copy it and set
+its status to `unconfirmed`. When running from source there is only this folder.
 
 ## Which file is used
 
-One file per spec, named `<class>-<spec>.md`, all lower case. `<class>.md` applies to every spec of that
-class. If both exist, both are used.
+One file per spec, named `<class>-<spec>.md`. Capitals do not matter. `<class>.md` applies to every spec
+of that class. If both exist, both are used.
 
 | File | Used for |
 | --- | --- |
@@ -33,6 +34,8 @@ Spec names the program can detect:
 - shaman: `restoration`, `enhancement`, `elemental`
 - warlock: none, use `warlock.md`
 - warrior: `fury`, `arms`, `protection`
+
+`check-rules` reports rules in a file with any other name, because they are never used.
 
 Without a file, the player still gets a full section. Mechanics in it are worded as questions.
 
@@ -85,4 +88,5 @@ A rule with a mistake in it is skipped and the rest of the file still works. Che
 python wrr.py check-rules
 ```
 
-In the installed app: `& "$env:LOCALAPPDATA\Programs\WoW run reports\wrr.exe" check-rules`. It checks both folders.
+In the installed app: `& "$env:LOCALAPPDATA\Programs\WoW run reports\wrr.exe" check-rules`. It checks
+both folders.

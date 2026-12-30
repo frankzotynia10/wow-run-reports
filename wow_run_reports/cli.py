@@ -107,7 +107,7 @@ def stop(wait):
     lock = service.stop_watcher(folder, wait)
     if not lock:
         say("The watcher did not stop in time.")
-        return 1
+        return 3    # the installer tells it apart from a program that is broken
     lock.release()
     return 0
 
@@ -237,8 +237,8 @@ def doctor(settings, test_post):
     return 1 if any(ok is False for ok, _ in found) else 0
 
 
-def set_up(answers_file):
-    return install.run(answers_file, lambda: [line(*c) for c in checks(config.load())])
+def set_up(answers_file, result_file):
+    return install.run(answers_file, result_file, lambda: [line(*c) for c in checks(config.load())])
 
 
 def main(argv=None):
@@ -261,11 +261,14 @@ def main(argv=None):
     doc = sub.add_parser("doctor", help="check that everything is in place")
     doc.add_argument("--test-post", action="store_true", help="also post a test message to Discord")
     sub.add_parser("check-rules", help="look for mistakes in the rules files")
-    sub.add_parser("settings", help="open the settings window").add_argument("--smoke", action="store_true",
-                                                                             help=argparse.SUPPRESS)
+    window = sub.add_parser("settings", help="open the settings window")
+    window.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
+    window.add_argument("--tell", default="", help=argparse.SUPPRESS)
     end = sub.add_parser("stop", help="stop the watcher")
     end.add_argument("--wait", type=int, metavar="SECONDS", default=0, help="wait until it has stopped, at most this long")
-    sub.add_parser("setup").add_argument("answers")    # for the installer, see install.py
+    setup = sub.add_parser("setup")    # for the installer, see install.py
+    setup.add_argument("answers")
+    setup.add_argument("result")
     args = parser.parse_args(argv)
     if args.command == "check-rules":
         return check_rules()
@@ -275,10 +278,10 @@ def main(argv=None):
         return stop(args.wait)
     if args.command == "settings":
         from . import settings
-        settings.window(args.smoke)
+        settings.window(args.smoke, args.tell)
         return 0
     if args.command == "setup":
-        return set_up(args.answers)
+        return set_up(args.answers, args.result)
     try:
         settings = config.load()
     except config.ConfigError as e:

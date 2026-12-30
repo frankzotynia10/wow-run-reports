@@ -15,8 +15,11 @@ def current():
             return dict(config.DEFAULTS), f"{e} Saving here writes a new one."
 
 
-def apply(log_dir, webhook, model, sign_in):
-    """Checks and saves what was filled in. An empty webhook keeps the old one. Returns what is wrong, or ""."""
+def apply(log_dir, webhook, model, sign_in, tell=""):
+    """Checks and saves what was filled in. An empty webhook keeps the old one. Returns what is wrong, or "".
+
+    tell: the data folder of the app that opened the window. With a broken config.json that is not the one in it.
+    """
     try:
         data = config.read()
     except config.ConfigError:
@@ -34,7 +37,9 @@ def apply(log_dir, webhook, model, sign_in):
     try:
         config.save(data)
         desktop.start_at_sign_in(sign_in)
-        service.make_request(config.data_dir(), "reload")
+        for folder in {tell, config.default_data(), config.data_dir()}:
+            if os.path.isdir(folder):    # otherwise nobody is waiting there
+                service.make_request(folder, "reload")
     except config.ConfigError as e:
         return str(e)
     except OSError as e:
@@ -42,7 +47,7 @@ def apply(log_dir, webhook, model, sign_in):
     return ""
 
 
-def window(smoke=False):
+def window(smoke=False, tell=""):
     """smoke: only build the window and close it again, to see that tkinter works in the installed app."""
     import tkinter
     from tkinter import filedialog, ttk
@@ -74,7 +79,7 @@ def window(smoke=False):
             folder.set(chosen)
 
     def save(event=None):
-        wrong = apply(folder.get(), webhook.get(), model.get(), sign_in.get())
+        wrong = apply(folder.get(), webhook.get(), model.get(), sign_in.get(), tell)
         message.set(wrong)
         if not wrong:
             root.destroy()
@@ -84,7 +89,8 @@ def window(smoke=False):
     field(2, "Discord webhook", webhook, "An address is saved. Leave this empty to keep it." if data["discord_webhook_url"]
           else "In Discord: channel settings, Integrations, Webhooks.", show="\u2022")
     field(4, "Claude model", model, "Leave this empty to use the default of Claude Code.")
-    ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=6, column=1, sticky="w")
+    if config.FROZEN:
+        ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=6, column=1, sticky="w")
     ttk.Label(frame, textvariable=message, wraplength=440).grid(row=7, column=0, columnspan=3, sticky="w", pady=10)
     buttons = ttk.Frame(frame)
     buttons.grid(row=8, column=0, columnspan=3, sticky="e")

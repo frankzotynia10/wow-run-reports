@@ -436,8 +436,11 @@ def stop_watcher(folder, timeout, sleep=time.sleep):
     lock = Lock(folder)
     if lock.take():
         return lock
-    make_request(folder, "stop")
     for _ in range(int(timeout)):
+        try:
+            make_request(folder, "stop")    # every time, because a watcher that is just starting clears old requests
+        except OSError:    # it is being deleted at this moment
+            pass
         sleep(1)
         if lock.take():
             clear_request(folder, "stop")    # it may have ended without looking

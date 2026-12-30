@@ -48,9 +48,17 @@ jobs:
       - name: Build
         shell: pwsh
         run: installer/build.ps1
+      - name: Build an older version, to test the updates with
+        shell: pwsh
+        run: |
+          python tests/older.py "$env:RUNNER_TEMP/older"
+          if ($LASTEXITCODE) { exit 1 }
+          & "$env:RUNNER_TEMP/older/installer/build.ps1"
       - name: Install, use, update and remove it
         shell: pwsh
-        run: tests/installed.ps1 -Setup (Get-Item dist/*.exe).FullName -Pdf sample/sample-report.pdf
+        run: >-
+          tests/installed.ps1 -Setup (Get-Item dist/*.exe).FullName -Older (Get-Item "$env:RUNNER_TEMP/older/dist/*.exe").FullName
+          -Pdf sample/sample-report.pdf
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer

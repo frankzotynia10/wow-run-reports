@@ -1,7 +1,8 @@
 """What the installer has the program do: first settings, and taking over from a setup that ran from a git clone.
 
 The installer hands over its answers in a file of "name=value" lines, because a command line can end up in a log and
-one of the answers is the webhook address. The file is overwritten at once, and in the end holds the text to show.
+one of the answers is the webhook address. The file is emptied at once. The text to show goes in a second file, so the
+installer can never take the answers for it.
 """
 import hashlib
 import json
@@ -21,7 +22,7 @@ class InstallError(Exception):
     """Safe to print."""
 
 
-def run(answers_file, checks, sleep=None):
+def run(answers_file, result_file, checks, sleep=None):
     """checks: returns the lines about Claude Code, Edge and so on. Returns the exit code."""
     with open(answers_file, encoding="utf-8-sig") as f:
         answers = dict(line.rstrip("\r\n").split("=", 1) for line in f if "=" in line)
@@ -29,19 +30,19 @@ def run(answers_file, checks, sleep=None):
     try:
         text = set_up(answers, **({"sleep": sleep} if sleep else {}))
     except (InstallError, config.ConfigError) as e:
-        write(answers_file, str(e))
+        write(result_file, str(e), "utf-8-sig")
         return 1
     except Exception as e:
-        write(answers_file, f"Something unexpected went wrong ({service.describe(e)}).")
+        write(result_file, f"Something unexpected went wrong ({service.describe(e)}).", "utf-8-sig")
         return 1
     if answers.get("first") == "1":
         text += checks()
-    write(answers_file, "\n".join(text))
+    write(result_file, "\n".join(text), "utf-8-sig")
     return 0
 
 
-def write(file, text):
-    with open(file, "w", encoding="utf-8") as f:
+def write(file, text, encoding="utf-8"):    # the installer only sees that a file is UTF-8 by the mark at its start
+    with open(file, "w", encoding=encoding) as f:
         f.write(text)
 
 
@@ -52,8 +53,10 @@ def set_up(answers, **more):
     shortcut = answers.get("old_shortcut", "")
     old = os.path.expandvars(working_folder(shortcut)) if shortcut else ""
     if old and os.path.isfile(os.path.join(old, "wrr.py")):
-        text += take_over(old, new, **more)
+        text += take_over(old, new, **more) + repoint(os.path.join(old, "Review latest run.lnk"), answers.get("button", ""))
     elif new and answers.get("config_file"):    # for an installation without questions
+        if not os.path.isfile(answers["config_file"]):
+            raise InstallError(f"The settings file was not found: {answers['config_file']}")
         config.save(config.load(answers["config_file"]) | {"data_dir": ""})
     elif new:
         folder = answers.get("log_dir", "").strip().strip('"').replace("\\", "/")
@@ -95,7 +98,7 @@ def working_folder(shortcut):
 
 
 def take_over(old, new, **more):
-    """Stops the watcher of a git clone and copies what it knows. Nothing in the clone is changed."""
+    """Stops the watcher of a git clone and copies what it knows. The clone stays as it is."""
     old_config = os.path.join(old, "config.json")
     try:
         settings = config.load(old_config)
@@ -125,9 +128,26 @@ def take_over(old, new, **more):
                 "Open Settings from the tray icon and fill them in."]
     if kept:
         text.append(f"Rules you had changed, now in your own rules folder: {', '.join(kept)}.")
-    text.append("That folder is no longer used. If a Stream Deck button opens a shortcut in it, use "
-                "\"Review latest run\" from the Start menu instead, or you get reviews twice.")
+    text.append("That folder is no longer used.")
     return text
+
+
+def repoint(old, new):
+    """Puts a copy of the new shortcut in the place of the clone's own one.
+
+    That one can be behind a Stream Deck button, and would keep starting the old program, which posts a second review.
+    The button only knows where the shortcut is, so it keeps working.
+    """
+    if not os.path.exists(old):
+        return []
+    try:
+        shutil.copyfile(new, old + ".tmp")
+        os.replace(old + ".tmp", old)
+        return ["The shortcut \"Review latest run\" in it now opens the installed program, so a Stream Deck button that uses it "
+                "keeps working."]
+    except OSError:
+        return [f"PROBLEM The shortcut {old} could not be changed. It still opens the old program, which posts reviews twice. "
+                "Delete it. If a Stream Deck button uses it, choose \"Review latest run\" from the Start menu there instead."]
 
 
 def copy_data(old, new):
@@ -152,7 +172,7 @@ def copy_rules(old):
     own = {r["id"]: r for found in rules.load(rules.FOLDER)[0].values() for r in found}
     kept = []
     for name in sorted(os.listdir(old)) if os.path.isdir(old) else []:
-        if not name.endswith(".md") or name.lower() == "readme.md":
+        if not name.lower().endswith(".md") or name.lower() == "readme.md":
             continue
         with open(os.path.join(old, name), encoding="utf-8-sig", errors="replace") as f:
             blocks = rules.blocks(f.read())

@@ -48,6 +48,7 @@ class Controller:
     # the watcher's thread
 
     def _work(self):
+        service.clear_request(self.dir, "stop")    # left over from before; who waits for us to stop asks again
         while not self.quitting.is_set():
             try:
                 if not self._watch_once():
@@ -183,7 +184,7 @@ class Controller:
 
     def open_settings(self):
         if not self.window or self.window.poll() is not None:
-            self.window = self.launch("settings")
+            self.window = self.launch("settings", "--tell", self.dir)
 
     def open_rules(self):
         rules.prepare_own()
@@ -212,11 +213,13 @@ class Controller:
     # updates
 
     def _read_update_info(self):
-        """checked = when we last asked; version = a newer one, or ""; told = the version the user was told about."""
-        info = {"checked": 0, "version": "", "told": ""}
+        """checked = when we last asked; version = a newer one, or ""; told = the version the user was told about;
+        installing = the version whose installer was started, or ""."""
+        info = {"checked": 0, "version": "", "told": "", "installing": ""}
         try:
             found = history.read_json(self.update_file)
-            if type(found["checked"]) in (int, float) and all(isinstance(found[k], str) for k in ("version", "told")):
+            found = info | found
+            if type(found["checked"]) in (int, float) and all(isinstance(found[k], str) for k in info if k != "checked"):
                 info = found
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -252,15 +255,29 @@ class Controller:
             elif version and (by_hand or info["told"] != version):
                 self.notify(f"Version {version} is available. To install it, choose it in the menu of this icon.")
                 info["told"] = version
-            self.update_info = info
-            try:
-                history.write_json(self.update_file, info)
-            except OSError as e:
-                log.warning("the update check could not be saved (%s)", type(e).__name__)
+            self._save_update_info(info)
             return not failure
         finally:
             self.updating = ""
             self.update_lock.release()
+
+    def _save_update_info(self, info):
+        self.update_info = info
+        try:
+            history.write_json(self.update_file, info)
+        except OSError as e:
+            log.warning("what is known about updates could not be saved (%s)", type(e).__name__)
+
+    def tell_failed_update(self):
+        """An installer that breaks off puts the old version back and starts it. Nobody saw that happen."""
+        version = self.update_info["installing"]
+        if not version or self.updating:
+            return
+        self._save_update_info(self.update_info | {"installing": ""})
+        if update.number(version) and update.number(version) > update.number(__version__):
+            log.error("the update to %s broke off", version)
+            self.notify(f"The update to version {version} did not work. This is still version {__version__}. "
+                        "To try again, choose the update in the menu of this icon.")
 
     def update_clicked(self):
         job = self.install_update if self._available() else lambda: self.check_update(by_hand=True)
@@ -282,6 +299,7 @@ class Controller:
                 return
             log.info("installing version %s", version)
             self.updating = f"Installing {version}..."
+            self._save_update_info(self.update_info | {"installing": version})
             running, end = update.start(installer), self.now() + INSTALLING
             while running.poll() is None and self.now() < end:
                 if self.quitting.wait(1):
@@ -291,9 +309,11 @@ class Controller:
             raise update.UpdateError("the installer did not finish")
         except update.UpdateError as e:
             log.warning("update: %s", e)
+            self._save_update_info(self.update_info | {"installing": ""})
             self.notify(f"The update did not work: {e}. This version keeps running.")
         except Exception as e:
             log.error("update: %s", service.describe(e))
+            self._save_update_info(self.update_info | {"installing": ""})
             self.notify("The update did not work because of an unexpected error. This version keeps running.")
         finally:
             self.gate.hold(False)
@@ -359,6 +379,7 @@ def run(lock):
         while not controller.quitting.is_set():
             try:
                 shown, failed = refresh(shown), ""
+                controller.tell_failed_update()
             except Exception as e:
                 if failed != service.describe(e):
                     failed = service.describe(e)

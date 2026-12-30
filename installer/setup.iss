@@ -10,13 +10,14 @@
 #endif
 #define AppName "WoW run reports"
 #define AppExe "WoWRunReports.exe"
+#define AppUrl "https://github.com/frankzotynia10/wow-run-reports"
 
 [Setup]
 AppId={{6E0B2C57-3E0B-4C8B-9B0C-6C1B7F0D7A35}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Mayfair Labs
-AppPublisherURL=https://github.com/frankzotynia10/wow-run-reports
+AppPublisherURL={#AppUrl}
 VersionInfoVersion={#AppVersion}
 DefaultDirName={userpf}\{#AppName}
 DisableDirPage=yes
@@ -42,8 +43,8 @@ SolidCompression=yes
 Name: signin; Description: "Start {#AppName} when I sign in to Windows"
 
 [InstallDelete]
-; Files of the last version that this one no longer has.
-Type: filesandordirs; Name: "{app}\_internal"
+; The last version is set aside until every file of this one is there. If that does not work out, it is put back.
+Type: filesandordirs; Name: "{app}\old"; AfterInstall: SetAside
 
 [Files]
 Source: "build\app\WoWRunReports\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
@@ -55,14 +56,19 @@ Name: "{userprograms}\Review latest run"; Filename: "{app}\{#AppExe}"; Parameter
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "tray"; Description: "Start {#AppName}"; Flags: postinstall nowait skipifsilent; Check: IsSetUp
 
+[UninstallDelete]
+; Only there if the computer went off during an update.
+Type: filesandordirs; Name: "{app}\old"
+
 [Code]
 const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B2C57-3E0B-4C8B-9B0C-6C1B7F0D7A35}_is1';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   RunName = 'WoWRunReports';
 
 var
   OldFolder, OldShortcut: String;
-  HasSettings, SetUpDone, WasStopped: Boolean;
+  HasSettings, IsUpdate, SetUpDone, WasStopped, IsAside: Boolean;
   FolderPage: TInputDirWizardPage;
   WebhookPage: TInputQueryWizardPage;
   ResultPage: TOutputMsgMemoWizardPage;
@@ -95,12 +101,16 @@ end;
 procedure InitializeWizard;
 begin
   HasSettings := FileExists(UserData + '\config.json');
+  { Without the program itself, the settings are what an earlier installation left behind when it was removed. That also
+    removed the start at sign-in, so it is asked again. }
+  IsUpdate := HasSettings and RegKeyExists(HKCU, UninstallKey);
   FindOldSetup;
   if (OldFolder <> '') and not HasSettings then
     CreateOutputMsgPage(wpWelcome, 'Your current setup', 'It is taken over, so there is nothing to fill in.',
       'The run review watcher already runs on this computer, from this folder:' + #13#10 + #13#10 + OldFolder + #13#10 + #13#10 +
       'It is stopped, and its settings, waiting reviews, history and changed rules are copied to the installed program. ' +
-      'If it is making a review right now, the installation waits until that is done. The folder itself is left as it is.');
+      'The shortcut "Review latest run" in it will open the installed program, so a Stream Deck button keeps working. ' +
+      'If it is making a review right now, the installation waits until that is done. Nothing else in the folder is changed.');
 
   FolderPage := CreateInputDirPage(wpWelcome, 'Combat log folder', 'Where does the game keep its combat logs?',
     'This is the Logs folder of World of Warcraft: Forever. The logs are only read, never changed.', False, '');
@@ -122,7 +132,7 @@ begin
   if (PageID = FolderPage.ID) or (PageID = WebhookPage.ID) then
     Result := WizardSilent or HasSettings or (OldFolder <> '')
   else if PageID = wpSelectTasks then
-    Result := HasSettings
+    Result := IsUpdate
   else if PageID = ResultPage.ID then
     Result := WizardSilent or (ResultPage.RichEditViewer.Lines.Count = 0);
 end;
@@ -148,7 +158,8 @@ begin
   end;
 end;
 
-{ Stops the installed program. It ends a report that is being written, and makes it after the next start. }
+{ Stops the installed program. It ends a report that is being written, and makes it after the next start. Only 3 means
+  that it did not stop: a program that is broken gives another number, and must not be in the way of its own repair. }
 function StopProgram: Boolean;
 var
   Code: Integer;
@@ -156,7 +167,7 @@ begin
   Result := True;
   if FileExists(ExpandConstant('{app}\wrr.exe')) then
     if Exec(ExpandConstant('{app}\wrr.exe'), 'stop --wait 240', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-      Result := Code = 0;
+      Result := Code <> 3;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -168,44 +179,84 @@ begin
     Result := '{#AppName} did not stop. Quit it from its icon near the clock, then try again.';
 end;
 
+{ Moves the parts of the program from one folder to another. A part that is not there is skipped. }
+function MoveProgram(Source, Target: String): Boolean;
+var
+  Parts: TArrayOfString;
+  I: Integer;
+begin
+  Result := True;
+  Parts := ['_internal', '{#AppExe}', 'wrr.exe'];
+  for I := 0 to GetArrayLength(Parts) - 1 do
+    if FileExists(Source + '\' + Parts[I]) or DirExists(Source + '\' + Parts[I]) then
+    begin
+      DelTree(Target + '\' + Parts[I], True, True, True);
+      if not RenameFile(Source + '\' + Parts[I], Target + '\' + Parts[I]) then
+        Result := False;
+    end;
+end;
+
+procedure SetAside;
+var
+  Old: String;
+begin
+  Old := ExpandConstant('{app}\old');
+  if not FileExists(ExpandConstant('{app}\{#AppExe}')) then
+    Exit;
+  IsAside := True;
+  if not ForceDirectories(Old) or not MoveProgram(ExpandConstant('{app}'), Old) then
+    RaiseException('The files of the last version are in use. Close everything that uses them, then try again.');
+end;
+
 procedure SetUp;
 var
-  Answers: TArrayOfString;
-  AnswersFile, Text: String;
+  Answers, Lines: TArrayOfString;
+  AnswersFile, ResultFile, Text: String;
   Code, I: Integer;
 begin
-  { A file, because a command line would end up in the setup log. The program wipes it at once. }
+  { A file, because a command line would end up in the setup log. The program empties it at once. What it has to say comes
+    in another file: the answers hold the webhook address, so they are never read back. }
   AnswersFile := ExpandConstant('{tmp}\answers.txt');
-  SetArrayLength(Answers, 6);
+  ResultFile := ExpandConstant('{tmp}\result.txt');
+  SetArrayLength(Answers, 7);
   Answers[0] := 'old_shortcut=' + OldShortcut;
   Answers[1] := 'config_file=' + ExpandConstant('{param:CONFIGFILE}');
   Answers[2] := 'log_dir=' + FolderPage.Values[0];
   Answers[3] := 'webhook=' + Trim(WebhookPage.Values[0]);
-  if not HasSettings then
+  Answers[4] := 'button=' + ExpandConstant('{userprograms}\Review latest run.lnk');
+  if not IsUpdate then
   begin
     if WizardIsTaskSelected('signin') then
-      Answers[4] := 'sign_in=1'
+      Answers[5] := 'sign_in=1'
     else
-      Answers[4] := 'sign_in=0';
+      Answers[5] := 'sign_in=0';
     if not WizardSilent then
-      Answers[5] := 'first=1';
+      Answers[6] := 'first=1';
   end;
-  if not SaveStringsToUTF8File(AnswersFile, Answers, False) then
-    Text := 'The answers could not be passed on to the program.'
-  else if not Exec(ExpandConstant('{app}\wrr.exe'), 'setup "' + AnswersFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-    Text := 'The program could not be started: ' + SysErrorMessage(Code)
-  else
-  begin
-    LoadStringsFromFile(AnswersFile, Answers);
-    for I := 0 to GetArrayLength(Answers) - 1 do
-      Text := Text + Answers[I] + #13#10;
-    SetUpDone := Code = 0;
-    if not SetUpDone and (Text = '') then
-      Text := 'The program stopped with code ' + IntToStr(Code) + '.';
+  try
+    if not SaveStringsToUTF8File(AnswersFile, Answers, False) then
+      Text := 'The answers could not be passed on to the program.'
+    else if not Exec(ExpandConstant('{app}\wrr.exe'), 'setup "' + AnswersFile + '" "' + ResultFile + '"', '', SW_HIDE,
+                     ewWaitUntilTerminated, Code) then
+      Text := 'The program could not be started: ' + SysErrorMessage(Code)
+    else
+    begin
+      if LoadStringsFromFile(ResultFile, Lines) then
+        for I := 0 to GetArrayLength(Lines) - 1 do
+          Text := Text + Lines[I] + #13#10;
+      SetUpDone := Code = 0;
+      if not SetUpDone and (Text = '') then
+        Text := 'The program stopped with code ' + IntToStr(Code) + ' before it could say why. Run the installer again.';
+    end;
+  finally
+    if not DeleteFile(AnswersFile) and FileExists(AnswersFile) then
+      SaveStringToFile(AnswersFile, '', False);
   end;
-  DeleteFile(AnswersFile);
   if SetUpDone then
-    ResultPage.RichEditViewer.Lines.Text := Text
+  begin
+    ResultPage.RichEditViewer.Lines.Text := Text;
+    Log('The program says: ' + Text);
+  end
   else
   begin
     Log('The settings could not be made: ' + Text);
@@ -217,6 +268,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
+    IsAside := False;
+    DelTree(ExpandConstant('{app}\old'), True, True, True);
     WizardForm.StatusLabel.Caption := 'Setting up. If the old watcher is making a review, this waits until that is done.';
     WizardForm.FilenameLabel.Caption := '';
     SetUp;
@@ -241,6 +294,14 @@ procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
+  if IsAside then
+  begin
+    if MoveProgram(ExpandConstant('{app}\old'), ExpandConstant('{app}')) then
+      DelTree(ExpandConstant('{app}\old'), True, True, True)
+    else if ExpandConstant('{param:RELAUNCH|0}') = '1' then    { the user is waiting for the program to come back }
+      MsgBox('The update of {#AppName} broke off and the last version could not be put back. Download the installer from ' +
+             '{#AppUrl}/releases and run it. Your settings and history are still there.', mbError, MB_OK);
+  end;
   { After an update, and also when an installation broke off: the watcher must not stay stopped. }
   if WasStopped then
     Exec(ExpandConstant('{app}\{#AppExe}'), 'tray', '', SW_SHOWNORMAL, ewNoWait, Code);

@@ -1,5 +1,6 @@
 """The tray app, its settings, updates and the installer's work, without a screen, Windows or the internet."""
 import hashlib
+import http.server
 import io
 import json
 import logging
@@ -87,11 +88,28 @@ class OwnRules(Home):
         self.assertEqual({r["id"]: r["text"] for r in files["druid-bear"]},
                          {"bear-swipe": "Mine.", "bear-new": "New.", "bear-roar": "The roars may not stack."})
 
-    def test_a_rule_can_move_to_another_file(self):
-        self.own("druid.md", GOOD.split("## bear-roar")[0])
-        files, problems = rules.load()
-        self.assertEqual((problems, [r["id"] for r in files["druid"]], [r["id"] for r in files["druid-bear"]]),
-                         ([], ["bear-swipe"], ["bear-roar"]))
+    def test_a_rule_is_replaced_whatever_the_file_is_called(self):
+        for name in ("mine.md", "druid.md", "Hunter.md", "Druid-Bear.MD"):
+            self.own(name, GOOD.split("## bear-roar")[0].replace("3 enemies\n\n", "4 enemies\n\n"))
+            files, problems = rules.load()
+            self.assertEqual((problems, [(r["id"], r["values"]) for r in rules.for_spec(files, "druid", "bear")]),
+                             ([], [("bear-swipe", {"targets": "4 enemies"}), ("bear-roar", {})]), name)
+            self.assertEqual(rules.for_spec(files, "hunter", ""), [], name)
+            os.remove(os.path.join(rules.OWN, name))
+
+    def test_a_new_rule_needs_the_name_of_a_class_or_spec(self):
+        new = GOOD.split("## bear-roar")[0].replace("bear-swipe", "new-one")
+        for name, cls, spec in (("Hunter.md", "hunter", ""), ("DRUID.md", "druid", "bear"), ("Mage-Fire.md", "mage", "fire")):
+            self.own(name, new)
+            files, problems = rules.load()
+            self.assertEqual((problems, "new-one" in [r["id"] for r in rules.for_spec(files, cls, spec)]), ([], True), name)
+            os.remove(os.path.join(rules.OWN, name))
+        for name in ("mine.md", "hunter-marksmanship.md"):
+            self.own(name, new)
+            problems = rules.load()[1]
+            self.assertEqual(len(problems), 1)
+            self.assertTrue(problems[0].startswith(f"your {name}: new-one: never used"), problems)
+            os.remove(os.path.join(rules.OWN, name))
 
     def test_a_mistake_leaves_the_programs_rule_in_place(self):
         self.own("druid-bear.md", GOOD.replace("status: confirmed", "status: maybe"))
@@ -168,6 +186,23 @@ class Stopping(test_service.Watcher):
         self.assertTrue(self.service.watch())
         self.assertEqual(self.service.state["queue"][0]["next_try"], 0)
 
+    def test_an_error_is_shown_until_it_is_over(self):
+        shown, broken = [], [True, False]
+
+        def check_logs():
+            if broken.pop(0):
+                raise OSError(28, "disk full")
+
+        def sleep(seconds):
+            shown.append(self.service.trouble)
+            self.clock += service.POLL
+            if not broken:
+                self.service.stopping.set()
+        self.service.check_logs, self.service.sleep = check_logs, sleep
+        self.assertFalse(self.service.watch())
+        self.assertIn("OSError", shown[0])
+        self.assertEqual(shown[-1], "")
+
     def test_the_gate(self):
         dungeon().save(self.dir)
         self.service.gate.hold(True)
@@ -193,6 +228,32 @@ class Stopping(test_service.Watcher):
         self.assertFalse(os.path.exists(service.request_file(self.data, "stop")))
         second.release()
 
+    def test_a_stop_during_the_start_is_not_lost(self):
+        lock = service.Lock(self.data)
+        self.assertTrue(lock.take())
+        ticks = []
+
+        def sleep(seconds):    # of the one that waits; the other one only gets going after the first request
+            self.assertLess(len(ticks), 4)
+            ticks.append(1)
+            if len(ticks) == 1:
+                service.clear_request(self.data, "stop")    # what watch() does first
+            elif self.service.stop_wanted():
+                service.clear_request(self.data, "stop")
+                lock.release()
+        found = service.stop_watcher(self.data, 5, sleep)
+        self.assertTrue(found)
+        found.release()
+        self.assertFalse(self.service.stop_wanted())    # nothing is left that ends the next one
+
+    def test_an_old_stop_request_does_not_end_the_next_start(self):
+        service.make_request(self.data, "stop")
+        looks = []
+        self.service.check_logs = lambda: looks.append(1)
+        self.service.sleep = lambda s: self.service.stopping.set()
+        self.service.watch()
+        self.assertEqual(looks, [1])
+
     def test_last_report_failed(self):
         dungeon().save(self.dir)
         self.pdf_error = RuntimeError("x")
@@ -206,7 +267,7 @@ class FakeService:
     def __init__(self, settings, toast, gate):
         self.settings, self.gate, self.stopping = settings, gate, threading.Event()
         self.folder_missing, self.trouble, self.state = False, "", {"queue": []}
-        self.crash, self.go_on = None, threading.Event()
+        self.crash, self.go_on, self.last_bit = None, threading.Event(), 0
 
     def watch(self, restart):
         while not self.stopping.wait(0.01):
@@ -214,6 +275,7 @@ class FakeService:
                 raise self.crash
             if self.go_on.is_set():
                 return True
+        time.sleep(self.last_bit)
         return False
 
 
@@ -310,6 +372,33 @@ class App(Home):
         self.until(lambda: self.made, "the start")
         self.assertEqual(self.app.view().state, "watching")
 
+    def test_an_old_stop_request_does_not_hide_broken_settings(self):
+        self.write(self.config, "{oops")
+        service.make_request(self.data, "stop")
+        self.app.thread.start()
+        self.until(lambda: self.app.setting_problem, "the problem")
+        time.sleep(0.1)
+        self.assertEqual((self.app.quitting.is_set(), self.app.view().state), (False, "problem"))
+        service.make_request(self.data, "stop")    # a new one does count
+        self.app.thread.join(10)
+        self.assertTrue(self.app.quitting.is_set())
+
+    def test_settings_with_another_data_folder_can_be_fixed(self):
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        self.write(self.config, json.dumps({"data_dir": elsewhere, "outside_minutes": 10, "log_dir": 5}))
+        self.app.thread.start()    # it waits in the default folder, because the file cannot be used
+        self.until(lambda: self.app.setting_problem, "the problem")
+        self.assertEqual(settings.apply(self.dir, URL, "", True), "")
+        self.until(lambda: self.made, "the start")
+        self.assertEqual((self.app.view().state, self.app.dir), ("watching", elsewhere))
+
+    def test_the_window_tells_the_app_that_opened_it(self):
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        os.makedirs(elsewhere)
+        self.write(self.config, "{oops")    # the app has used the other folder since before this mistake
+        self.assertEqual(settings.apply(self.dir, URL, "", True, elsewhere), "")
+        self.assertTrue(service.clear_request(elsewhere, "reload"))
+
     def test_no_webhook_is_a_problem(self):
         config.save(config.DEFAULTS)
         self.run_it()
@@ -317,6 +406,7 @@ class App(Home):
 
     def test_new_settings_are_used(self):
         self.run_it()
+        first = self.app.lock    # cli.tray() keeps it as well, so it is not freed by going away
         elsewhere = os.path.join(self.dir, "elsewhere")
         config.save({**config.read(), "claude_model": "x", "data_dir": elsewhere})
         self.made[0].go_on.set()
@@ -325,6 +415,7 @@ class App(Home):
         old = service.Lock(self.data)
         self.assertTrue(old.take())
         old.release()
+        self.assertIsNone(first.handle)
         self.assertFalse(service.Lock(elsewhere).take())
 
     def test_menu_actions(self):
@@ -334,7 +425,7 @@ class App(Home):
         self.assertEqual([c.args[0] for c in opened.call_args_list], [rules.OWN, os.path.join(self.data, "wrr.log")])
         self.app.open_settings()
         self.app.open_settings()
-        self.assertEqual(self.launched, [("settings",)])    # one window at a time
+        self.assertEqual(self.launched, [("settings", "--tell", self.data)])    # one window at a time
         self.app.review()
         self.assertTrue(service.clear_request(self.data, "run-now"))
         self.app.say_status()
@@ -375,6 +466,8 @@ class App(Home):
         self.assertEqual(again._available(), "99.0.0")
 
     def test_damaged_update_file(self):
+        self.write(self.app.update_file, '{"checked": 1, "version": "9.9.9", "told": ""}')    # from before "installing"
+        self.assertEqual(self.app._read_update_info(), {"checked": 1, "version": "9.9.9", "told": "", "installing": ""})
         for text in ("{", "[]", '{"checked": "x", "version": "9.9.9", "told": ""}', '{"checked": 1, "version": 5, "told": ""}'):
             self.write(self.app.update_file, text)
             self.assertEqual(self.app._read_update_info()["version"], "", text)
@@ -419,6 +512,22 @@ class App(Home):
             self.assertEqual(called.called, download == "x")
             self.assertIn("did not work", self.said.pop())
             self.assertEqual((self.app.updating, self.app.gate.enter(None)), ("", True))
+            self.assertEqual(self.app._read_update_info()["installing"], "")    # already told
+
+    def test_an_update_that_broke_off_is_told_at_the_next_start(self):
+        def installer(path):
+            self.app.quit()    # stopped by the installer
+            return mock.Mock(poll=lambda: None)
+        self.install(installer)
+        again = tray.Controller(self.app.lock, self.said.append)
+        again.tell_failed_update()
+        again.tell_failed_update()
+        self.assertEqual(len(self.said), 1)
+        self.assertIn("The update to version 99.0.0 did not work", self.said.pop())
+        self.install(installer)
+        self.patch(tray, __version__="99.0.0")
+        tray.Controller(self.app.lock, self.said.append).tell_failed_update()    # this time it worked
+        self.assertEqual(self.said, [])
 
 
 @only_own_tests
@@ -434,7 +543,9 @@ class Pystray(App):
             def __init__(self, name, icon, title): self.icon, self.title, self.menu, self.done = icon, title, None, threading.Event()
             def _show(self): pass
             def notify(self, text, title): shown.append(text)
-            def stop(self): self.done.set()
+            def stop(self):
+                shown.append(("watcher still busy", test.app.thread.is_alive()))
+                self.done.set()
 
             def run(self, setup):
                 thread = threading.Thread(target=setup, args=(self,))
@@ -442,6 +553,8 @@ class Pystray(App):
                 test.until(lambda: self.visible and self.icon == "watching", "the icon")
                 texts = {i.text: i for i in self.menu.items if i != "-"}
                 shown.append(texts)
+                test.until(lambda: test.made, "the start")
+                test.made[0].last_bit = 0.3    # a message is on its way to Discord
                 texts["Pause"].action(self, None)
                 test.until(lambda: self.icon == "paused", "the pause")
                 texts["Rules folder"].action(self, None)    # fails, and says so
@@ -461,6 +574,7 @@ class Pystray(App):
         self.patch(tray, Controller=lambda lock, notify: self.app)
         self.patch(desktop, open_path=mock.Mock(side_effect=OSError("no")))
         self.app.notify = shown.append
+        self.app.update_info["installing"] = "99.0.0"
         with mock.patch.dict(sys.modules, {"pystray": fake, "wow_run_reports.icons": icons}), \
                 mock.patch.object(sys.modules["wow_run_reports"], "icons", icons, create=True), \
                 mock.patch.object(update, "newer", return_value=""):
@@ -468,6 +582,8 @@ class Pystray(App):
         self.assertFalse(self.app.thread.is_alive())
         self.assertTrue(shown[0]["Watching for finished runs"].default)
         self.assertIn("That did not work. The reason is in the log.", shown)
+        self.assertIn(("watcher still busy", False), shown)
+        self.assertTrue([s for s in shown if "99.0.0 did not work" in s])
 
     @unittest.skipUnless(PIL, "Pillow is not installed")
     def test_icons_differ_by_shape_and_keep_the_mark(self):
@@ -503,13 +619,14 @@ class SecondStart(Home):
         lock = service.Lock(self.data)
         lock.take()
         with mock.patch.object(service.time, "sleep"), mock.patch.object(cli, "say"):
-            self.assertEqual(cli.main(["stop", "--wait", "1"]), 1)
+            self.assertEqual(cli.main(["stop", "--wait", "1"]), 3)    # setup.iss looks for this number
         lock.release()
 
 
 class Settings(Home):
     def test_saving(self):
         config.save({**config.DEFAULTS, "outside_minutes": 7})
+        os.makedirs(self.data)
         self.assertIn("log folder", settings.apply("/no/such/folder", URL, "", True))
         self.assertIn("webhook", settings.apply(self.dir, "", "", True))
         wrong = settings.apply(self.dir, "https://example.com/webhooks/very-secret", "", True)
@@ -524,6 +641,25 @@ class Settings(Home):
         self.assertEqual(settings.apply(self.dir, "", "", True), "")    # empty keeps the address
         self.assertEqual(config.load()["discord_webhook_url"], URL)
 
+    def window(self):
+        """Makes the window with a stand-in for tkinter, because the build server has no screen."""
+        kit = mock.MagicMock(TclError=RuntimeError)
+        with mock.patch.dict(sys.modules, {"tkinter": kit, "tkinter.ttk": kit.ttk, "tkinter.filedialog": kit.filedialog}):
+            settings.window(smoke=True)
+        return kit
+
+    def test_the_window_never_shows_the_address(self):
+        config.save({**config.DEFAULTS, "discord_webhook_url": URL})
+        kit = self.window()
+        self.assertNotIn("secret", str(kit.mock_calls))
+        shows = [c.kwargs.get("show") for c in kit.ttk.Entry.call_args_list]
+        self.assertEqual(shows, [None, "\u2022", None])    # what is typed in the second field stays hidden
+
+    def test_only_the_installed_app_has_the_choice_to_start_at_sign_in(self):
+        self.assertEqual(self.window().ttk.Checkbutton.call_count, 1)
+        self.patch(config, FROZEN=False)
+        self.assertEqual(self.window().ttk.Checkbutton.call_count, 0)
+
     def test_a_broken_file_is_replaced(self):
         self.write(self.config, '{"discord_webhook_url": "%s' % URL)
         data, problem = settings.current()
@@ -531,6 +667,18 @@ class Settings(Home):
         self.assertNotIn("secret", problem)
         self.assertEqual(settings.apply(self.dir, URL, "", True), "")
         self.assertEqual(config.load()["log_dir"], self.dir.replace("\\", "/"))
+
+
+class SignIn(unittest.TestCase):
+    def test_source_code_leaves_the_installed_app_alone(self):
+        registry = mock.MagicMock()
+        for frozen in (False, True):
+            with mock.patch.dict(sys.modules, {"winreg": registry}), mock.patch.object(desktop, "WINDOWS", True), \
+                    mock.patch.object(config, "FROZEN", frozen):
+                desktop.start_at_sign_in(True)
+                self.assertEqual(desktop.starts_at_sign_in(), frozen)
+                desktop.start_at_sign_in(False)
+            self.assertEqual((registry.SetValueEx.call_count, registry.DeleteValue.call_count), (int(frozen), int(frozen)))
 
 
 class Updates(Folder):
@@ -577,9 +725,45 @@ class Updates(Folder):
                 update.download("99.0.0", folder, self.web(pages))
             self.assertFalse(os.path.exists(folder))
 
+    def test_a_download_that_never_ends(self):
+        folder, base = os.path.join(self.dir, "updates"), update.DOWNLOADS + "v99.0.0/WoW-run-reports-setup-99.0.0.exe"
+        pages = {base: b"setup", base + ".sha256": hashlib.sha256(b"setup").hexdigest().encode()}
+        with mock.patch.object(update, "MAX_SIZE", 4), self.assertRaises(update.UpdateError) as e:
+            update.download("99.0.0", folder, self.web(pages))
+        self.assertIn("too big", str(e.exception))
+        self.assertFalse(os.path.exists(folder))
+
     def test_redirects_stay_on_https(self):
-        with self.assertRaises(urllib.error.URLError):
-            update._HttpsOnly().redirect_request(None, None, 302, "", {}, "http://example.com/x")
+        asked = []
+
+        class Server(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(302 if self.path == "/" else 200)
+                self.send_header("Location", "/next")
+                self.end_headers()
+
+            def log_message(self, *args): pass
+        with http.server.HTTPServer(("127.0.0.1", 0), Server) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            with mock.patch.dict(os.environ, {"no_proxy": "*"}), self.assertRaises(urllib.error.URLError) as e:
+                update._open(f"http://127.0.0.1:{server.server_port}/")
+            server.shutdown()
+        self.assertIn("https", str(e.exception))
+        self.assertEqual(asked, ["/"])
+
+    def test_addresses(self):
+        self.assertTrue(update.LATEST.startswith("https://api.github.com/repos/"))
+        self.assertTrue(update.DOWNLOADS.startswith("https://github.com/"))
+
+    def test_the_installer_is_started_without_questions(self):
+        path = os.path.join(self.dir, "setup.exe")
+        with mock.patch.object(update.subprocess, "Popen") as started:
+            self.assertIs(update.start(path), started.return_value)
+        self.assertEqual(started.call_args.args[0], [path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"])
+        self.assertEqual(started.call_args.kwargs["cwd"], self.dir)
+        with mock.patch.object(update.subprocess, "Popen", side_effect=OSError("no")), self.assertRaises(update.UpdateError):
+            update.start(path)
 
     def test_nothing_but_a_plain_agent_is_sent(self):
         with mock.patch("urllib.request.OpenerDirector.open") as opened:
@@ -590,11 +774,22 @@ class Updates(Folder):
 class Installing(Home):
     def setUp(self):
         super().setUp()
-        self.answers = os.path.join(self.dir, "answers.txt")
+        self.answers, self.result = os.path.join(self.dir, "answers.txt"), os.path.join(self.dir, "result.txt")
 
     def set_up(self, checks=lambda: ["ok      fine"], sleep=None, **answers):
         self.write(self.answers, "\ufeff" + "".join(f"{k}={v}\r\n" for k, v in answers.items()))
-        return install.run(self.answers, checks, sleep), self.read(self.answers)
+        real = install.set_up
+
+        def set_up(*args, **more):
+            self.assertEqual(self.read(self.answers), "")    # emptied before anything else, whatever happens after
+            return real(*args, **more)
+        with mock.patch.object(install, "set_up", set_up):
+            code = install.run(self.answers, self.result, checks, sleep)
+        self.assertEqual(self.read(self.answers), "")
+        with open(self.result, encoding="utf-8") as f:
+            text = f.read()
+        self.assertTrue(text.startswith("\ufeff"))    # Inno Setup needs it to read the file as UTF-8
+        return code, text[1:]
 
     def test_first_time(self):
         code, text = self.set_up(old_shortcut="", config_file="", log_dir=r"D:\Games\Logs", webhook=URL, sign_in="1",
@@ -609,7 +804,7 @@ class Installing(Home):
         self.assertEqual(code, 1)
         self.assertNotIn("secret", text)
         self.assertFalse(os.path.exists(self.config))
-        with mock.patch.object(install, "set_up", side_effect=RuntimeError(URL)):
+        with mock.patch.object(config, "save", side_effect=RuntimeError(URL)):
             code, text = self.set_up(webhook=URL)
         self.assertEqual((code, "secret" in text), (1, False))
 
@@ -623,6 +818,12 @@ class Installing(Home):
         given = self.write(os.path.join(self.dir, "given.json"), json.dumps({"outside_minutes": 12}))
         self.assertEqual(self.set_up(config_file=given, log_dir="D:/other", webhook="")[0], 0)
         self.assertEqual(config.load()["outside_minutes"], 12)
+
+    def test_a_config_file_that_is_not_there(self):
+        gone = os.path.join(self.dir, "gone.json")
+        code, text = self.set_up(config_file=gone, log_dir="D:/other", webhook="", sign_in="1")
+        self.assertEqual((code, os.path.exists(self.config), self.sign_in), (1, False, []))
+        self.assertIn("not found: " + gone, text)
 
     def old_setup(self, **more):
         self.old = os.path.join(self.dir, "clone")
@@ -660,7 +861,6 @@ class Installing(Home):
         self.assertEqual(code, 0, text)
         self.assertNotIn("secret", text)
         self.assertIn("bear-swipe, bear-mine", text)
-        self.assertIn("Stream Deck", text)
         self.assertEqual(self.tree(self.old), before)    # the clone is as it was
         self.assertFalse(os.path.exists(self.shortcut))
         found = config.load()
@@ -671,6 +871,25 @@ class Installing(Home):
         files, problems = rules.load()
         self.assertEqual({r["id"]: r["values"] for r in files["druid-bear"]}, {"bear-swipe": {"targets": "4 enemies"}, "bear-roar": {}})
         self.assertEqual(len(problems), 1)    # bear-mine
+
+    def test_the_old_button_opens_the_new_program(self):
+        for kept in (False, True):    # also if there are settings already
+            self.old_setup()
+            old = self.write(os.path.join(self.old, "Review latest run.lnk"), "starts the clone")
+            new = self.write(os.path.join(self.dir, "Start menu.lnk"), "starts the app")
+            code, text = self.move(button=new)
+            self.assertEqual((code, self.read(old), os.path.exists(self.config)), (0, "starts the app", True))
+            self.assertIn("keeps working", text)
+            self.assertNotIn("PROBLEM", text)
+        self.assertEqual([f for f in os.listdir(self.old) if "lnk" in f], ["Review latest run.lnk"])
+
+    def test_an_old_button_that_cannot_be_changed(self):
+        self.old_setup()
+        old = self.write(os.path.join(self.old, "Review latest run.lnk"), "starts the clone")
+        code, text = self.move(button=os.path.join(self.dir, "gone.lnk"))
+        self.assertEqual((code, self.read(old), os.path.exists(self.config)), (0, "starts the clone", True))
+        self.assertIn("PROBLEM The shortcut " + old, text)
+        self.assertIn("twice", text)
 
     def test_rules_that_are_the_same_are_not_copied(self):
         self.old_setup()
@@ -754,6 +973,7 @@ class Release(unittest.TestCase):
         self.assertIn(f"RunName = '{desktop.RUN_NAME}'", script)
         self.assertIn(f'#define AppName "{config.NAME}"', script)
         self.assertTrue(update.number(__version__))
+        self.assertNotIn("LoadStringsFromFile(AnswersFile", script)    # it holds the webhook address
 
     def test_the_rules_published_before_are_not_the_current_ones(self):
         self.assertFalse({install.fingerprint(r) for f in rules.load()[0].values() for r in f} & install.PUBLISHED)
