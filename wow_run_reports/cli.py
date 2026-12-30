@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from . import config, discord, logs, render, rules, service, writer
+from . import config, discord, logs, process, render, rules, service, writer
 
 log = logging.getLogger("wrr")
 MADE = re.compile(r"^(?:facts|record|report)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
@@ -24,9 +24,12 @@ class Redact(logging.Filter):
 
 
 def start_log(folder):
-    os.makedirs(folder, exist_ok=True)
-    handlers = [logging.handlers.RotatingFileHandler(os.path.join(folder, "wrr.log"), maxBytes=1_000_000, backupCount=2,
-                                                     encoding="utf-8")]
+    """folder: where wrr.log goes, or None to write to the console only."""
+    handlers = []
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+        handlers.append(logging.handlers.RotatingFileHandler(os.path.join(folder, "wrr.log"), maxBytes=1_000_000,
+                                                             backupCount=2, encoding="utf-8"))
     if sys.stderr:    # pythonw has no console
         handlers.append(logging.StreamHandler())
     for h in handlers:
@@ -50,20 +53,22 @@ def watch(settings):
     def restart():
         lock.release()
         subprocess.Popen([sys.executable, os.path.join(config.ROOT, "wrr.py"), "watch"], cwd=config.ROOT,
-                         creationflags=writer.NO_WINDOW)
+                         creationflags=process.NO_WINDOW)
 
     try:
         service.Service(settings).watch(restart)
     except KeyboardInterrupt:
         pass
+    except OSError as e:    # without a console nobody would notice
+        log.error("the watcher cannot work with its data folder: %s", service.describe(e))
+        service.show_toast("The watcher stopped: its data folder cannot be read or written. Run doctor, then install.ps1.")
+        return 1
     finally:
         lock.release()
     return 0
 
 
 def run_now(settings, args):
-    if args.no_post:
-        return trial(settings, args)
     if args.log or args.out or args.previous or args.rules:
         say("--log, --out, --previous and --rules are for trying things out. Add --no-post.")
         return 2
@@ -140,8 +145,7 @@ def doctor(settings, test_post):
     if path:
         start, json_safe = writer.command(path)
         try:
-            done = subprocess.run(start + ["auth", "status"], capture_output=True, timeout=60, creationflags=writer.NO_WINDOW)
-            status = json.loads(done.stdout.decode("utf-8", "replace"))
+            status = json.loads(process.run(start + ["auth", "status"], 60)[1].decode("utf-8", "replace"))
         except (OSError, ValueError, subprocess.SubprocessError):
             status = {}
         until = f", sign-in good until {str(status['loginExpiresAt'])[:10]}" if status.get("loginExpiresAt") else ""
@@ -200,5 +204,8 @@ def main(argv=None):
         return 0
     if args.command == "doctor":
         return doctor(settings, args.test_post)
+    if args.command == "run-now" and args.no_post:
+        start_log(None)
+        return trial(settings, args)
     start_log(settings["data_dir"])
     return watch(settings) if args.command == "watch" else run_now(settings, args)

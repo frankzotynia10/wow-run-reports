@@ -5,9 +5,10 @@ import logging
 import os
 import unittest
 import urllib.error
+from unittest import mock
 
 from wow_run_reports import cli, config, discord, history, render, service, writer
-from tests.fixture import EPOCH, Log, dungeon
+from tests.fixture import EPOCH, TANK, Log, dungeon, mob
 from tests.test_logs import Folder
 from tests.test_report import good
 
@@ -76,13 +77,14 @@ class Watcher(Folder):
         self.posts, self.toasts, self.asked = [], [], 0
         self.discord_error = self.claude_error = self.pdf_error = None
         self.clock = EPOCH - 100
+        self.sleeps = []
         self.start()
 
     def start(self):
         """A new process: nothing survives but the files."""
         settings = {**config.DEFAULTS, "log_dir": self.dir, "data_dir": self.data, "discord_webhook_url": URL}
         self.service = service.Service(settings, now=lambda: self.clock, post=self.post, ask=self.ask, make_pdf=self.make_pdf,
-                                       toast=self.toasts.append, rules_folder=self.dir)
+                                       toast=self.toasts.append, rules_folder=self.dir, sleep=self.sleeps.append)
 
     def post(self, url, text, file=None):
         if self.discord_error:
@@ -154,6 +156,89 @@ class Watcher(Folder):
         self.service.work_queue = lambda: None
         self.at(1900)
         self.assertEqual(len(self.service.state["queue"]), 1)
+
+    def silent(self, *more):
+        """The game stops logging inside the dungeon, at 1830 seconds. Later lines may follow."""
+        log = dungeon()
+        log.lines.pop()
+        for add in more:
+            add(log)
+        log.save(self.dir)
+
+    def test_the_way_out_after_a_long_silence_is_not_a_new_run(self):
+        self.silent()
+        self.at(1830 + 1801)
+        self.assertEqual(len(self.posts), 1)
+        self.silent(lambda log: log.leave(3930))
+        self.at(3930 + 700)
+        self.start()
+        self.at(90000)
+        self.assertEqual(len(self.posts), 1)
+
+    def test_play_after_a_long_silence(self):
+        self.silent()
+        self.at(1830 + 1801)
+        # Only trash after the break: nothing worth a second review.
+        trash = lambda log: log.swing(3900, mob(), TANK, 5)
+        self.silent(trash)
+        self.at(3900 + 1801)
+        self.assertEqual(len(self.posts), 1)
+        self.silent(trash, lambda log: log.pull(5800).end(5900, True, 100000).leave(6000))
+        self.at(6700)
+        self.assertEqual(len(self.posts), 2)    # one more boss pull: a new review of the whole run
+        self.at(90000)
+        self.assertEqual(len(self.posts), 2)
+
+    def test_the_way_out_while_the_review_is_still_waiting(self):
+        self.silent()
+        self.claude_error = writer.WriterError("Claude's usage limit has been reached")
+        self.at(1830 + 1801)
+        self.silent(lambda log: log.leave(3930))
+        self.at(3930 + 700)
+        self.claude_error = None
+        self.at(20000)
+        self.at(90000)
+        self.assertEqual([p[1] is not None for p in self.posts], [True])
+
+    def test_a_later_run_waits_for_an_earlier_one(self):
+        first = Log().enter(0).pull(10).save(self.dir, "010530_200000")    # crashed: over after 30 minutes
+        os.utime(first, (EPOCH, EPOCH))
+        Log().enter(100, zone=5, name="Other").pull(110, zone=5).leave(200).save(self.dir, "010530_200140")
+        self.service.work_queue = lambda: None
+        self.at(1000)
+        self.assertEqual((self.service.state["queue"], len(self.service.runs())), ([], 2))
+        self.at(1900)
+        self.assertEqual([q["name"] for q in self.service.state["queue"]], ["Test Cavern", "Other"])
+
+    def test_the_combat_log_was_deleted(self):
+        path = dungeon().save(self.dir)
+        self.claude_error = writer.WriterError("Claude's usage limit has been reached")
+        self.clock = EPOCH + 2700
+        self.service.check_logs()
+        os.remove(path)
+        for t in range(2700, 100000, 3600):
+            self.at(t)
+        self.assertEqual(self.posts, [("There will be no review of Test Cavern: its combat log was deleted before the review was "
+                                       "made.", None)])
+        self.assertEqual(self.service.state["queue"], [])
+
+    def test_a_log_that_is_deleted_later_does_not_matter(self):
+        path = dungeon().save(self.dir)
+        self.pdf_error = render.RenderError("the browser did not make a PDF")
+        self.at(2700)
+        os.remove(path)
+        self.pdf_error = None
+        self.at(2800)
+        self.assertEqual([p[1] for p in self.posts], ["test-cavern-run-review-jan-5.pdf"])
+
+    def test_old_work_folders_are_swept(self):
+        dungeon().save(self.dir)
+        self.pdf_error = render.RenderError("the browser did not make a PDF")
+        self.at(2700)
+        waiting = self.service.state["queue"][0]["id"]
+        os.makedirs(os.path.join(self.data, "work", "901-1", "browser-x"))
+        self.start()
+        self.assertEqual(os.listdir(os.path.join(self.data, "work")), [waiting])
 
     def test_no_boss_and_raids_are_skipped(self):
         Log().enter(0).leave(100).save(self.dir, "010530_200000")
@@ -235,6 +320,78 @@ class Watcher(Folder):
         self.at(9001)
         self.assertEqual(self.posts, [])
 
+    def queue_one(self):
+        dungeon().save(self.dir)
+        self.clock = EPOCH + 2700
+        self.service.check_logs()
+
+    def reading_fails(self, times):
+        real, left = open, [times]
+
+        def fake(path, mode="r", *more, **named):
+            if str(path).endswith("state.json") and "r" in mode and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "in use")
+            return real(path, mode, *more, **named)
+        return mock.patch("builtins.open", fake)
+
+    def test_state_file_that_is_in_use(self):
+        self.queue_one()
+        with self.reading_fails(3):
+            self.start()
+        self.assertEqual((len(self.service.state["queue"]), len(self.sleeps)), (1, 3))
+        with self.reading_fails(99), self.assertRaises(OSError):    # the caller tells the user; the queue is left alone
+            self.start()
+        self.start()
+        self.assertEqual(len(self.service.state["queue"]), 1)
+
+    def test_broken_state_file_that_cannot_be_renamed(self):
+        file = os.path.join(self.data, "state.json")
+        with open(file, "wb") as f:
+            f.write(b"\xff\x00")
+        real = os.replace
+
+        def replace(a, b):
+            if b.endswith(".bad"):
+                raise PermissionError(13, "in use")
+            real(a, b)
+        with mock.patch.object(service.os, "replace", replace):
+            self.start()
+        self.assertEqual(self.service.state["queue"], [])
+
+    def watch(self, stamps, looks=6):
+        """Runs the loop for a number of looks, with these results of code_stamp(). Returns how often it restarted."""
+        restarts, stamps = [], list(stamps)
+
+        def sleep(seconds):
+            self.clock += service.POLL
+            if self.clock > EPOCH + 9000 + looks * service.POLL:
+                service.make_request(self.data, "stop")
+        self.clock = EPOCH + 9000
+        self.service.sleep = sleep
+        with mock.patch.object(service, "code_stamp", lambda: stamps.pop(0) if len(stamps) > 1 else stamps[0]):
+            self.service.watch(lambda: restarts.append(1))
+        return len(restarts)
+
+    def test_restarts_after_an_update(self):
+        old, new = EPOCH, EPOCH + 5000
+        self.assertEqual(self.watch([old]), 0)
+        self.assertEqual(self.watch([old, old, new]), 1)
+        self.assertEqual(self.watch([old, None, None, old]), 0)
+        self.assertEqual(self.watch([old, old - 50, old]), 0)    # the newest file was missing for a moment
+        self.assertEqual(self.watch([old, EPOCH + 9999999]), 0)    # still being written
+
+    def test_code_stamp_while_files_change(self):
+        self.assertGreater(service.code_stamp(), 0)
+        with mock.patch.object(service.os, "listdir", return_value=["gone.py"]):
+            self.assertIsNone(service.code_stamp())
+
+    def test_the_button_cannot_end_the_watcher(self):
+        service.make_request(self.data, "run-now")
+        self.service.request_latest = mock.Mock(side_effect=OSError("disk full"))
+        self.assertEqual(self.watch([EPOCH]), 0)
+        self.service.request_latest.assert_called_once()
+
     def test_unexpected_errors_are_logged_without_their_text(self):
         with self.assertLogs("wrr", "INFO") as seen:
             self.pdf_error = RuntimeError(URL)
@@ -253,6 +410,25 @@ class Watcher(Folder):
 
     def test_message_text_is_harmless(self):
         self.assertEqual(service.plain("<@123> **[x](http://y)** `@everyone`"), "123 xhttpy everyone")
+
+
+class CommandLine(Folder):
+    def test_trying_things_out_leaves_no_trace(self):
+        log = logging.getLogger("wrr")
+        self.addCleanup(setattr, log, "handlers", list(log.handlers))
+        data, out = os.path.join(self.dir, "data"), os.path.join(self.dir, "out")
+        path = dungeon().save(self.dir)
+        with mock.patch.object(config, "load", return_value={**config.DEFAULTS, "log_dir": self.dir, "data_dir": data}), \
+                mock.patch.object(service, "make_report", return_value="x.pdf") as make, mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["run-now", "--no-post", "--log", path, "--out", out]), 0)
+        make.assert_called_once()
+        self.assertFalse(os.path.exists(data))
+
+    def test_a_watcher_that_cannot_start_says_so(self):
+        with mock.patch.object(service, "Service", side_effect=PermissionError(13, "in use")), \
+                mock.patch.object(service, "show_toast") as toast, self.assertLogs("wrr", "ERROR"):
+            self.assertEqual(cli.watch({**config.DEFAULTS, "data_dir": self.dir}), 1)
+        toast.assert_called_once()
 
 
 class Config(Folder):

@@ -36,9 +36,10 @@ function New-Shortcut($path, $arguments, $about) {
 function Stop-Watcher {
     $lock = Join-Path $dataDir 'watcher.lock'
     if (-not (Test-Path $lock)) { return }
-    & $python $main stop
-    Write-Host 'Waiting for the watcher to stop. This can take a few minutes if it is making a review.'
-    for ($i = 0; $i -lt 1200; $i++) {
+    # Written here and not by wrr.py, which refuses to run while config.json has a mistake in it.
+    New-Item (Join-Path $dataDir 'stop.request') -ItemType File -Force | Out-Null
+    Write-Host 'Waiting for the watcher to stop. If it is making a review, that can take up to an hour.'
+    for ($i = 0; $i -lt 3600; $i++) {
         try {
             $stream = [IO.File]::Open($lock, 'Open', 'ReadWrite', 'ReadWrite')
             try { $stream.Lock(0, 1); $stream.Unlock(0, 1) } finally { $stream.Dispose() }
@@ -54,7 +55,12 @@ if (-not (Test-Path $pythonw)) { throw "pythonw.exe is missing next to $python" 
 
 $dataDir = Join-Path $root 'data'
 if (Test-Path $configFile) {
-    $config = Get-Content $configFile -Raw | ConvertFrom-Json
+    try { $config = Get-Content $configFile -Raw | ConvertFrom-Json }
+    catch {
+        if (-not $Uninstall) { throw 'config.json is not valid JSON. Use / instead of \ in folder names, then run this again.' }
+        Write-Warning 'config.json is not valid JSON, so the data folder is taken to be the one in this folder.'
+        $config = $null
+    }
     if ($config.data_dir) { $dataDir = $config.data_dir }
 }
 
@@ -79,7 +85,17 @@ Stop-Watcher
 New-Shortcut $startup 'watch' 'Posts a review after each dungeon run'
 New-Shortcut $button 'run-now' 'Reviews the latest dungeon run now'
 & $python $main doctor
-Start-Process $pythonw -ArgumentList "`"$main`" watch" -WorkingDirectory $root
+$healthy = $LASTEXITCODE -eq 0
+$watcher = Start-Process $pythonw -ArgumentList "`"$main`" watch" -WorkingDirectory $root -PassThru
+Start-Sleep -Seconds 5
 Write-Host ''
-Write-Host 'The watcher is running and starts by itself when you sign in.'
+if ($watcher.HasExited) {
+    Write-Warning "The watcher did not start. Fix the PROBLEM lines above, or look in $(Join-Path $dataDir 'wrr.log'), then run this again."
+    exit 1
+}
+if ($healthy) {
+    Write-Host 'The watcher is running and starts by itself when you sign in.'
+} else {
+    Write-Warning 'The watcher is running, but reviews will not work until the PROBLEM lines above are fixed. After that, run this again.'
+}
 Write-Host "Button for a Stream Deck: $button"

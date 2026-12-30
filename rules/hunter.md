@@ -73,12 +73,20 @@ Arcane Shot and Summon Hawk share a cooldown. Up to 2 hawks can be out, for 18 s
 
 ## hunter-volley
 status: confirmed
-source: https://theforeverguides.com/classes/hunter/rotation/
+source: https://wowforeverguides.com/classes/hunter/beast-mastery
+checked: 2026-12-29
+spells: Volley
+
+Volley is a channel, and moving stops it.
+
+## hunter-volley-cost
+status: confirmed
+source: combat log
 checked: 2026-12-29
 spells: Volley
 value cost: 350 mana
 
-Volley is a channel, and moving stops it.
+Volley cost 350 mana in our logs.
 
 ## hunter-serpent-sting
 status: confirmed

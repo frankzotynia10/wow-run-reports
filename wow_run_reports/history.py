@@ -1,10 +1,16 @@
 """The one facts file kept per dungeon, and the comparison with it."""
 import json
 import os
+import re
 
 from .facts import number
 
-SAME = 0.10    # changes smaller than this count as about the same
+# Runs differ this much by themselves, so smaller changes count as about the same.
+SAME = 0.25           # counts and amounts an hour, and seconds: a quarter
+SAME_SHARE = 0.05     # shares: five percentage points
+# Facts that are left out when they are zero. Anything else that is missing is unknown.
+ZERO = re.compile(r"[^.]+\.(?:(?:casts|pet_casts|immune|dispels|uptime|debuff_uptime|damage|damage_share|taken)\.[^.]+|"
+                  r"[^.]+\.(?:on_cast|no_cast|cast_finished)|stops_confirmed|stops_inferred|dispels|parried)")
 GROUP_ROWS = [("run.minutes", "Time inside"), ("run.bosses_killed", "Bosses killed"), ("run.wipes", "Wipes"),
               ("run.deaths", "Deaths"), ("run.enemy_casts_stopped_share", "Enemy spell casts stopped")]
 
@@ -24,7 +30,11 @@ def write_json(file, data):
 
 
 def load(file, run_id=None):
-    """The previous run, or None. If the stored run is this very run, use the one it was compared with."""
+    """The previous run, or None.
+
+    The same run can be reviewed again: with the button, or when play went on after a review. The stored run is then
+    this very run, so it is compared with the one stored inside it as "prior".
+    """
     try:
         with open(file, encoding="utf-8") as f:
             stored = json.load(f)
@@ -41,23 +51,36 @@ def record(facts, report, previous):
              for p in report["players"] for c in p["change"]]
     prior = {k: v for k, v in previous.items() if k != "prior"} if previous else None
     return {"run_id": facts["run_id"], "dungeon": facts["dungeon"], "date": facts["date"], "short_date": facts["short_date"],
-            "players": [{"key": p["key"], "name": p["name"]} for p in facts["players"]],
-            "tank": facts["tank"], "healer": facts["healer"], "facts": facts["facts"], "fixes": fixes, "prior": prior}
+            "players": [{k: p[k] for k in ("key", "name", "class", "spec")} for p in facts["players"]],
+            "tank": facts["tank"], "healer": facts["healer"], "facts": facts["facts"], "more": facts["more"],
+            "fixes": fixes, "prior": prior}
 
 
 def _minutes(run): return max(run["facts"]["run.minutes"]["num"], 1)
 
 
-def _lookup(run, id):
-    f = run["facts"].get(id)
-    if f is None and (".casts." in id or ".pet_casts." in id) and any(p["key"] == id.split(".")[0] for p in run["players"]):
-        return {"num": 0, "kind": "count", "text": "0 casts"}
-    return f
+def _lookup(run, id, before):
+    """A fact of this run. A missing one is zero if the player is here with the same spec as before, else None."""
+    f = run["facts"].get(id) or run["more"].get(id)
+    spec = lambda r: next(((p["class"], p["spec"]) for p in r["players"] if p["key"] == id.split(".")[0]), None)
+    if f or not ZERO.fullmatch(id) or not spec(run) or spec(run) != spec(before):
+        return f
+    old = before["facts"][id]
+    return {**old, "num": 0, "text": "0%" if old["kind"] == "share" else "0"}
+
+
+def _result(x, y, kind, goal, minutes):
+    """x and y: last time and now, counts by the minute. minutes: how long this run was."""
+    few = kind == "count" and abs(y - x) * minutes < 0.99    # less than one use more or less in a run of this length
+    if few or abs(y - x) <= (SAME_SHARE if kind == "share" else SAME * max(abs(x), abs(y))):
+        return "Still to do" if x == y == 0 and goal == "higher" else "About the same"
+    return "Better" if (y < x) == (goal == "lower") else "Worse"
 
 
 def _show(run, f):
     if f["kind"] in ("count", "amount"):
-        return f"{number(f['num'])} ({number(f['num'] / _minutes(run) * 60)}\u00a0an\u00a0hour)"
+        rate = f["num"] / _minutes(run) * 60
+        return f"{number(f['num'])} ({number(rate) if rate >= 10 else f'{rate:.1f}'.removesuffix('.0')}\u00a0an\u00a0hour)"
     return f["text"]
 
 
@@ -81,19 +104,15 @@ def compare(facts, previous):
     here = {p["key"] for p in facts["players"]}
     fixes = []
     for fix in previous.get("fixes", []):
-        a = _lookup(previous, fix["metric"]) if fix["metric"] else None
+        a = old.get(fix["metric"])
         if fix["player"] not in here or not a:
             continue
-        b = _lookup(facts, fix["metric"])
+        b = _lookup(facts, fix["metric"], previous)
         if not b or a["num"] is None or b["num"] is None:
             continue
-        x, y = _rate(previous, a), _rate(facts, b)
-        if abs(y - x) <= SAME * max(abs(x), abs(y)):
-            result = "Still to do" if x == y == 0 and fix["goal"] == "higher" else "About the same"
-        else:
-            result = "Better" if (y < x) == (fix["goal"] == "lower") else "Still to do"
+        result = _result(_rate(previous, a), _rate(facts, b), b["kind"], fix["goal"], _minutes(facts))
         fixes.append({"player": names[fix["player"]], "fix": fix["fix"], "last": _show(previous, a), "now": _show(facts, b),
-                      "label": b.get("label") or a.get("label", ""), "result": result})
+                      "label": b["label"], "result": result})
     return {"date": previous["short_date"], "rows": rows, "fixes": fixes, "facts": _prev_facts(facts, previous)}
 
 

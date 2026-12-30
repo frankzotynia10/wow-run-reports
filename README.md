@@ -34,7 +34,8 @@ You need Python 3.11 or newer from python.org, Git, Microsoft Edge, and Claude C
 There is nothing to do. The review shows up in Discord a few minutes after a run is over.
 
 - A run is over after 10 minutes outside, or when the log has been silent for 30 minutes after a crash inside.
-  Going back in sooner continues the same run, unless the dungeon was reset.
+  Going back in sooner continues the same run, unless the dungeon was reset. If you take a longer break inside and
+  then pull another boss, a new review of the whole run follows.
 - A run needs at least one boss pull. Raids are skipped.
 - For a review right away, open `Review latest run.lnk` in this folder. For a Stream Deck, use the "Open" action
   with that shortcut. It also works for a run without a boss.
@@ -69,13 +70,18 @@ a Windows notification.
 | Claude Code is not signed in | Run `claude auth login`, then open the shortcut to try again now. |
 | The text did not pass the checks | Usually fixes itself on a later try. The reasons are in `data/wrr.log`. |
 | No review at all | Look for a new `WoWCombatLog` file in the Logs folder. If there is none, logging was off. |
+| "There will be no review of ..." | The combat log was deleted before the review was made. The run is dropped. |
 | The combat log shows no group members | Advanced Combat Logging is off. |
 | The same review twice | Discord took the first one but its answer got lost. This is rare. |
 
 ## What is kept
 
 `data/history` holds one file per dungeon with the facts and fixes of the latest run, for "since last time". The
-PDF, the page it is made from and the working files are deleted once the review is posted.
+PDF, the page it is made from and the working files are deleted once the review is posted. The file also holds the run
+before that one, without its own history: if the same run is reviewed again, that is what it is compared with.
+
+"Fixes from last time" compares counts by the hour. A change of less than a quarter counts as about the same, because
+runs differ that much by themselves. For shares, such as the time a buff was up, the limit is five percentage points.
 
 ## Working on it
 

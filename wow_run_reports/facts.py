@@ -80,6 +80,7 @@ class Player:
         self.swings = self.capped = 0
         self.immune, self.avoided = Counter(), Counter()
         self.dispels = Counter()
+        self.self_debuffs = set()        # harmful effects the log says the player put on themselves
         self.mana = []                   # (ts, share of maximum) at each cast
         self.deaths = []
         self.stops = Counter()           # (how, stopping spell, enemy spell)
@@ -171,6 +172,7 @@ class Analysis:
         self.seen_auras = set()
         self.enemy_dead = {}
         self.names = set()
+        self.enemy_spells = set()
         self.enemy_melee = self.enemy_melee_hits = 0
         self.boss = None
         self.last_local = None
@@ -226,6 +228,8 @@ class Analysis:
             spell = e[10]
             if src or src_enemy:
                 self.names.add(spell)
+            if src_enemy:
+                self.enemy_spells.add(spell)
         if src_enemy:
             self.names.add(e[2])
         if dst_enemy:
@@ -271,7 +275,7 @@ class Analysis:
                 self.heals.append((ts, src, dst, amount - over))
         elif k == "SPELL_INTERRUPT":
             if src and dst_enemy:
-                self.stuns.append((ts, e[5], src, spell, e[13]))
+                self.stuns.append((ts, e[5], src, spell, e[13], int(e[14])))
         elif k in ("SPELL_DISPEL", "SPELL_STOLEN"):
             if src:
                 src.dispels[e[13]] += 1
@@ -344,6 +348,9 @@ class Analysis:
     def _aura(self, k, ts, e, spell, src, dst, dst_enemy):
         if dst and e[5] == dst.guid and e[12] == "BUFF":
             key = ("buff", dst, spell, dst.guid)
+        elif dst and e[1] == e[5] == dst.guid and e[12] == "DEBUFF" and spell not in classes.CLASS_OF:
+            dst.self_debuffs.add(spell)
+            return
         elif src and dst_enemy and e[12] == "DEBUFF":
             key = ("debuff", src, spell, e[5])
             if k == "SPELL_AURA_APPLIED" and spell in classes.STUNS:
@@ -400,6 +407,10 @@ class Analysis:
                 self.healer = h
                 h.role = "healer"
         for p in self.players:
+            # Some boss effects are logged as if each player had cast them on themselves.
+            for spell in p.self_debuffs - classes.COOLDOWNS:
+                p.casts.pop(spell, None)
+                p.cast_times.pop(spell, None)
             p.cls, p.spec = classes.detect(p.casts, p.class_id, p.role == "tank", p.role == "healer")
         self._match_stops()
         self._find_wipes()
@@ -414,6 +425,7 @@ class Analysis:
         for s in sorted(self.stuns, key=lambda s: s[0]):
             by_target[s[1]].append(s)
         casts_by = defaultdict(list)
+        used = set()                     # interrupts that belong to a cast in the log
         for row in self.enemy_starts:
             casts_by[row[1]].append(row)
             row.append(None)
@@ -427,21 +439,31 @@ class Analysis:
             if hits:
                 s = (sure or hits)[0]
                 row[7] = "confirmed" if sure else "inferred"
-                name = s[3].replace(" Effect", "").replace(" (Bear)", "")
-                s[2].stops[row[7], name, row[3]] += 1
-        # Confirmed interrupts whose cast start never made it into the log still count.
-        seen = sum(1 for r in self.enemy_starts if r[7] == "confirmed")
-        self.extra_confirmed = max(0, sum(1 for s in self.stuns if s[4]) - seen)
+                used.update(sure)
+                self._stopped(row, s)
+        # A channel has no line for its start, so the interrupt is the only sign of it.
+        for s in self.stuns:
+            if s[4] and s not in used:
+                row = [s[0], s[1], "", s[4], s[5], s[0], "stopped or replaced", "confirmed"]
+                self.enemy_starts.append(row)
+                self._stopped(row, s)
+        sure = [s for s in self.stuns if s[4]]
         self.kick_use = {}
         for p in self.players:
             use = defaultdict(lambda: [0, 0, Counter()])    # on a cast, not on a cast, casts that finished anyway
             for ts, spell, target in p.kicks:
                 row = next((r for r in casts_by[target] if r[0] - 0.05 <= ts <= min(
                     r[5] or ts, r[0] + self._cast_window(r) + 0.3) + 0.05), None)
-                use[spell][0 if row else 1] += 1
+                worked = any(s[2] is p and s[1] == target and -0.05 <= s[0] - ts <= 1.5 for s in sure)
+                use[spell][0 if row or worked else 1] += 1
                 if row and row[6] == "done":
                     use[spell][2][row[3]] += 1
             self.kick_use[p] = use
+
+    def _stopped(self, row, s):
+        if row[4] != PHYSICAL:           # the same casts as in the group's numbers
+            name = s[3].replace(" Effect", "").replace(" (Bear)", "")
+            s[2].stops[row[7], name, row[3]] += 1
 
     def _find_wipes(self):
         deaths = sorted(((t, p, l) for p in self.players for t, l in p.deaths), key=lambda d: d[0])
@@ -480,16 +502,16 @@ def join(names):
 def compute(run, rules=None):
     """rules: optional callable (class, spec) -> list of rules, used to report spells that were never cast."""
     a = Analysis(run)
-    facts = {}
+    facts, more = {}, {}    # more: the end of long lists, only for comparing with the next run
 
-    def put(id, text, label, num=None, kind="text"):
-        facts[id] = {"text": text, "label": label, "num": num, "kind": kind}
+    def put(id, text, label, num=None, kind="text", rest=False):
+        (more if rest else facts)[id] = {"text": text, "label": label, "num": num, "kind": kind}
 
-    def count(id, n, label, one=None, many=None):
-        put(id, plural(n, one, many) if one else number(n), label, n, "count")
+    def count(id, n, label, one=None, many=None, rest=False):
+        put(id, plural(n, one, many) if one else number(n), label, n, "count", rest)
 
-    def share(id, x, label): put(id, percent(x), label, round(x, 5), "share")
-    def amount(id, n, label): put(id, number(n), label, n, "amount")
+    def share(id, x, label, rest=False): put(id, percent(x), label, round(x, 5), "share", rest)
+    def amount(id, n, label, rest=False): put(id, number(n), label, n, "amount", rest)
     def secs(id, x, label): put(id, plural(round(x), "second"), label, round(x, 2), "seconds")
 
     total = sum(p.total for p in a.players) or 1
@@ -515,9 +537,11 @@ def compute(run, rules=None):
     stopped = [r for r in magic if r[7]]
     if magic:
         count("run.enemy_casts", len(magic), "Enemy spell casts started (not weapon attacks)", "cast")
-        count("run.enemy_casts_confirmed", sum(r[7] == "confirmed" for r in magic), "Enemy casts interrupted, confirmed by the log", "cast")
+        count("run.enemy_casts_confirmed", sum(r[7] == "confirmed" for r in magic),
+              "Enemy spell casts interrupted (not weapon attacks), confirmed by the log", "cast")
         count("run.enemy_casts_inferred", sum(r[7] == "inferred" for r in magic),
-              "Enemy casts that probably stopped because a stun or interrupt landed (inferred, not confirmed)", "cast")
+              "Enemy spell casts (not weapon attacks) that probably stopped because a stun or interrupt landed (inferred, "
+              "not confirmed)", "cast")
         share("run.enemy_casts_stopped_share", len(stopped) / len(magic),
               "Share of enemy spell casts stopped, confirmed and inferred together")
         for spell, n in Counter(r[3] for r in magic).most_common(8):
@@ -549,7 +573,7 @@ def compute(run, rules=None):
         "started": run.visits[0].t0, "ended": run.end,
         "recorder": recorder.name if recorder else "", "tank": tank.key if tank else "",
         "healer": healer.key if healer else "", "players": players, "bosses": bosses,
-        "unreadable_lines": a.bad[0], "names": sorted(a.names), "facts": facts,
+        "unreadable_lines": a.bad[0], "names": sorted(a.names), "facts": facts, "more": more,
     }
 
 
@@ -566,28 +590,34 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
     by_spell = Counter()
     for (is_pet, spell), v in p.damage.items():
         by_spell["Pet " + spell if is_pet else spell] += v
-    for spell, v in by_spell.most_common(10):
-        amount(f"{k}.damage.{slug(spell)}", v, f"{n}: {spell} damage")
-        share(f"{k}.damage_share.{slug(spell)}", v / own, f"{n}: {spell} as part of {n}'s damage")
+    for i, (spell, v) in enumerate(by_spell.most_common()):
+        amount(f"{k}.damage.{slug(spell)}", v, f"{n}: {spell} damage", rest=i >= 10)
+        share(f"{k}.damage_share.{slug(spell)}", v / own, f"{n}: {spell} as part of {n}'s damage", rest=i >= 10)
     casts = Counter(p.casts)
+    base = lambda spell: spell.replace(" (Bear)", "")
+    did = {base(s) for s in casts}
     for r in (rules(p.cls, p.spec) if rules else []):
         for spell in r["spells"]:
-            if spell in classes.CLASS_OF or spell in a.names:
+            # Not for spells the enemies or the pet use: a rule can be about those as well.
+            if base(spell) not in did and (spell in classes.CLASS_OF or spell in a.names - a.enemy_spells - set(p.pet_casts)):
                 casts.setdefault(spell, 0)
-    for spell, v in casts.most_common(40):
-        if _castable(p, spell, v):
-            count(f"{k}.casts.{slug(spell)}", v, f"{n}: {spell} casts", "cast")
-    for spell, v in p.pet_casts.most_common(6):
-        count(f"{k}.pet_casts.{slug(spell)}", v, f"{n}: pet {spell} casts", "cast")
-    for spell, v in p.immune.most_common(4):
-        count(f"{k}.immune.{slug(spell)}", v, f"{n}: {spell} on enemies immune to it", "time")
+    for i, (spell, v) in enumerate(casts.most_common()):
+        # No casts of a lasting buff proves nothing, it can come from before the dungeon. Its uptime is listed below.
+        if _castable(p, spell, v) and (v or not classes.lasting(spell, own=True)):
+            count(f"{k}.casts.{slug(spell)}", v, f"{n}: {spell} casts", "cast", rest=i >= 60)
+            if spell in classes.INTERRUPTS and spell not in a.kick_use[p]:
+                a.kick_use[p][spell]     # makes an entry with zeros
+    for i, (spell, v) in enumerate(p.pet_casts.most_common()):
+        count(f"{k}.pet_casts.{slug(spell)}", v, f"{n}: pet {spell} casts", "cast", rest=i >= 6)
+    for i, (spell, v) in enumerate(p.immune.most_common()):
+        count(f"{k}.immune.{slug(spell)}", v, f"{n}: {spell} on enemies immune to it", "time", rest=i >= 6)
     if p.avoided["PARRY"]:
         count(f"{k}.parried", p.avoided["PARRY"], f"{n}: attacks parried by enemies", "attack")
 
     if p.swings >= 50:
         share(f"{k}.capped_swings", p.capped / p.swings, f"{n}: melee swings that landed with rage already full")
     for spell, (hit, miss, finished) in a.kick_use[p].items():
-        s = spell.replace(" (Bear)", "")
+        s = base(spell)
         count(f"{k}.{slug(s)}.on_cast", hit, f"{n}: {s} used on an enemy that was casting", "time")
         count(f"{k}.{slug(s)}.no_cast", miss, f"{n}: {s} used on an enemy that was not casting", "time")
         if finished:
@@ -601,7 +631,7 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
     for how, word in (("confirmed", "confirmed by the log"), ("inferred", "inferred: a stun or interrupt landed mid-cast")):
         row = {s: v for s, v in p.stops.items() if s[0] == how}
         if row:
-            count(f"{k}.stops_{how}", sum(row.values()), f"{n}: enemy casts stopped, {word}", "cast")
+            count(f"{k}.stops_{how}", sum(row.values()), f"{n}: enemy spell casts stopped (not weapon attacks), {word}", "cast")
             put(f"{k}.stops_{how}.with", join(f"{s} ({v})" for s, v in _sum(row, 1).most_common()), f"{n}: casts stopped with, {how}")
             put(f"{k}.stops_{how}.spells", join(f"{s} ({v})" for s, v in _sum(row, 2).most_common(6)), f"{n}: enemy spells stopped, {how}")
 
@@ -622,8 +652,8 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
         share(f"{k}.lowest_mana", min(m for _, m in p.mana), f"{n}: lowest mana seen at a cast")
     if p.dispels:
         count(f"{k}.dispels", sum(p.dispels.values()), f"{n}: harmful effects removed", "effect")
-        for spell, v in p.dispels.most_common(6):
-            count(f"{k}.dispels.{slug(spell)}", v, f"{n}: {spell} removed", "time")
+        for i, (spell, v) in enumerate(p.dispels.most_common()):
+            count(f"{k}.dispels.{slug(spell)}", v, f"{n}: {spell} removed", "time", rest=i >= 6)
 
     faced = sum(q.melee_faced for q in a.players)
     if faced:
@@ -632,23 +662,26 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
             count("run.enemy_melee", faced, "Enemy melee swings aimed at players, hits and misses", "swing")
         share(f"{k}.melee_share", p.melee_faced / faced, f"{n}: share of enemy melee swings aimed at {n}")
     amount(f"{k}.taken", sum(p.taken.values()), f"{n}: damage taken")
-    top = p.taken.most_common(6)
-    top += [(s, v) for s, v in p.taken.items() if "cleave" in s.lower() and (s, v) not in top]
-    for i, (spell, v) in enumerate(top):
+    for i, (spell, v) in enumerate(p.taken.most_common()):
         rank = " (the biggest source)" if i == 0 else ""
-        amount(f"{k}.taken.{slug(spell)}", v, f"{n}: damage taken from enemy {spell}{rank}")
+        amount(f"{k}.taken.{slug(spell)}", v, f"{n}: damage taken from enemy {spell}{rank}",
+               rest=i >= 6 and "cleave" not in spell.lower())
     count(f"{k}.deaths", len(p.deaths), f"{n}: deaths", "death")
 
     if a.combat_seconds:
         rows = []
         cast_names = {s for q in a.players for s in q.casts}
         for (kind, who, spell), times in a.aura_times.items():
-            if who is p and spell in (cast_names if kind == "buff" else p.casts):
-                rows.append((overlap(merge(times), a.combat) / a.combat_seconds, kind, spell))
-        for x, kind, spell in sorted(rows, reverse=True)[:14]:
+            if who is p:
+                rows.append((spell in p.casts or kind == "buff" and (spell in cast_names or spell in casts),
+                             overlap(merge(times), a.combat) / a.combat_seconds, kind, spell))
+        # A buff to keep up that was never there gets a line as well.
+        never = {s for s in casts if classes.lasting(s, own=True) and _castable(p, s, casts[s])} - {r[3] for r in rows}
+        rows += [(True, 0, "buff", s) for s in never]
+        for i, (cast, x, kind, spell) in enumerate(sorted(rows, reverse=True)):
             what = f"{n}: {spell} was on {n}" if kind == "buff" else f"{n}: {spell} was on at least one enemy"
             share(f"{k}.uptime.{slug(spell)}" if kind == "buff" else f"{k}.debuff_uptime.{slug(spell)}", min(x, 1),
-                  f"{what}, share of fighting time")
+                  f"{what}, share of fighting time", rest=not cast or (i >= 14 and spell not in never))
 
 
 def _sum(rows, i):

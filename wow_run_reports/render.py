@@ -8,8 +8,9 @@ import sys
 import tempfile
 from html import escape as esc
 
+from . import process
+
 BRAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand")
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 TIMEOUT = 120
 
 # Colors from the brand guide's tokens.json: door, railing, portland, mist. Sizes are for print.
@@ -164,10 +165,10 @@ def pdf(html_file, pdf_file, configured=""):
     # Its own profile, so an Edge window that is already open does not swallow the command.
     profile = tempfile.mkdtemp(prefix="browser-", dir=folder)
     try:
-        subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                        "--disable-extensions", f"--user-data-dir={profile}", "--no-pdf-header-footer",
-                        f"--print-to-pdf={os.path.abspath(pdf_file)}", pathlib.Path(html_file).absolute().as_uri()],
-                       capture_output=True, timeout=TIMEOUT, creationflags=NO_WINDOW)
+        process.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                     "--disable-extensions", f"--user-data-dir={profile}", "--no-pdf-header-footer",
+                     f"--print-to-pdf={os.path.abspath(pdf_file)}", pathlib.Path(html_file).absolute().as_uri()],
+                    TIMEOUT)
     except subprocess.TimeoutExpired:
         raise RenderError("the browser took too long to make the PDF") from None
     except OSError as e:

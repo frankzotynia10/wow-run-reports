@@ -80,6 +80,15 @@ COOLDOWNS = set("Frenzied Regeneration|Barkskin|Challenging Roar|Bash|Enrage|Inn
 NOT_COOLDOWNS = ("form", "stance", "aspect of", "mark of", "blessing of", "aura", "thorns", "growl", "seal of",
                  "track ", "prowl", "stealth", "call pet", "revive pet", "feed pet", "unroll", "hearthstone",
                  "summon", "armor", "intellect", "fortitude", "agility", "remove curse", "abolish", "oath of")
+# Buffs and debuffs that should stay up, so the time they were up says more than the number of casts.
+LASTING_OWN = ("aspect of", "aura", "seal of", "battle shout", "inner fire", "mage armor", "ice armor", "lightning shield")
+LASTING = LASTING_OWN + ("blessing of", "mark of", "gift of", "oath of", "thorns", "intellect", "fortitude", "faerie fire",
+                         "hunter's mark")
+
+
+def lasting(spell, own=False):
+    """own: only the ones that are always on the caster as well."""
+    return any(w in spell.lower() for w in (LASTING_OWN if own else LASTING))
 
 
 def detect(casts, info_class=None, tanks=False, heals=False):

@@ -102,12 +102,20 @@ On a single target, stack Lacerate to 5, use Primal Bite whenever it is ready, a
 
 ## bear-faerie-fire
 status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Faerie Fire
+
+Faerie Fire lowers armor and adds threat.
+
+## bear-faerie-fire-duration
+status: confirmed
 source: combat log
 checked: 2026-12-29
 spells: Faerie Fire
 value duration: 40 seconds
 
-Faerie Fire lasts 40 seconds. It lowers armor and adds threat.
+Faerie Fire lasts 40 seconds in our logs.
 
 ## bear-cleave-facing
 status: unconfirmed

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import discord, facts, history, logs, render, rules, writer
+from . import discord, facts, history, logs, process, render, rules, writer
 
 log = logging.getLogger("wrr")
 RETRY = (60, 300, 900)                 # waits before the group is told
@@ -16,9 +16,14 @@ POLL = 15                              # seconds between looks at the log folder
 DAY = 86400
 
 
+class LogGone(Exception):
+    """The combat log of a run was deleted before its facts were worked out."""
+
+
 class Service:
     def __init__(self, config, now=time.time, post=discord.post, ask=writer.ask_claude, make_pdf=render.pdf, toast=None,
-                 rules_folder=rules.FOLDER):
+                 rules_folder=rules.FOLDER, sleep=time.sleep):
+        self.sleep = sleep
         self.config, self.now, self.post, self.ask = config, now, post, ask
         self.make_pdf, self.toast, self.rules_folder = make_pdf, toast or show_toast, rules_folder
         self.dir = config["data_dir"]
@@ -27,26 +32,51 @@ class Service:
         self.folder_missing = False
         self.state_file = os.path.join(self.dir, "state.json")
         self.state = self._load_state()
+        self._sweep()
 
     # state: since = everything that ended before this has been handled
+    #        reviewed = run id -> boss pulls in it when its review was posted
+
+    def _read_state(self):
+        for wait in (1, 5, 15, 30, None):
+            try:
+                with open(self.state_file, "rb") as f:
+                    return f.read()
+            except FileNotFoundError:
+                return None
+            except OSError:    # a virus scanner or backup can hold the file for a moment
+                if wait is None:
+                    raise
+                self.sleep(wait)
 
     def _load_state(self):
-        try:
-            with open(self.state_file, encoding="utf-8") as f:
-                state = json.load(f)
-            if isinstance(state["since"], (int, float)) and isinstance(state["queue"], list):
-                return {"early": {}, **state}
-            raise ValueError
-        except FileNotFoundError:
+        data = self._read_state()
+        if data is None:
             log.info("first start: runs that are already over are left alone")
-        except (OSError, ValueError, KeyError, TypeError):
-            log.error("state.json could not be read; starting again from now")
-            os.replace(self.state_file, self.state_file + ".bad")
-        self.state = {"since": self.now(), "queue": [], "early": {}}
+        else:
+            try:
+                state = json.loads(data)
+                if isinstance(state["since"], (int, float)) and isinstance(state["queue"], list):
+                    return {"reviewed": {}, **state}
+            except (ValueError, KeyError, TypeError):
+                pass
+            log.error("state.json is damaged; starting again from now")
+            try:
+                os.replace(self.state_file, self.state_file + ".bad")
+            except OSError as e:
+                log.warning("the damaged file could not be kept (%s)", type(e).__name__)
+        self.state = {"since": self.now(), "queue": [], "reviewed": {}}
         self.save()
         return self.state
 
     def save(self): history.write_json(self.state_file, self.state)
+
+    def _sweep(self):
+        """Work folders that could not be deleted earlier, because a program still had a file in them open."""
+        folder, keep = os.path.join(self.dir, "work"), {q["id"] for q in self.state["queue"]}
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            if name not in keep:
+                shutil.rmtree(os.path.join(folder, name), ignore_errors=True)
 
     # finding runs
 
@@ -83,8 +113,10 @@ class Service:
                 log.info("skipped a raid in %s", run.name)
             elif not run.encounters:
                 log.info("skipped a visit to %s without a boss pull", run.name)
-            elif self.state["early"].get(run.id, -1) >= run.encounters:
-                log.info("run %s was already reviewed by hand", run.id)
+            elif self.state["reviewed"].get(run.id, -1) >= run.encounters:
+                # Reviewed by hand, or the log was silent for so long that the run seemed over and only
+                # the way out came after that. A new boss pull does make a new review of the whole run.
+                log.info("run %s was already reviewed", run.id)
             else:
                 self.enqueue(run)
             self.state["since"] = run.end
@@ -100,7 +132,7 @@ class Service:
             self.state["queue"].remove(entry)
         shutil.rmtree(self._work(run.id), ignore_errors=True)
         self.state["queue"].append({"id": run.id, "name": run.name, "encounters": run.encounters, "visits": run.to_dict(),
-                                    "by_hand": by_hand, "tries": 0, "next_try": 0, "told": False, "posted": False})
+                                    "tries": 0, "next_try": 0, "told": False, "posted": False})
         log.info("queued run %s (%s)", run.id, run.name)
 
     def request_latest(self):
@@ -131,6 +163,8 @@ class Service:
             self._failed(entry, str(e), discord_down=e.unreachable, wait=e.retry_after)
         except (writer.WriterError, render.RenderError) as e:
             self._failed(entry, str(e))
+        except LogGone:
+            self._drop(entry)
         except Exception as e:
             log.error("run %s: unexpected error: %s", entry["id"], describe(e))
             self._failed(entry, "something unexpected went wrong; the details are in the program's log")
@@ -147,14 +181,13 @@ class Service:
                 data = json.load(f)
             self.post(self.config["discord_webhook_url"], message(data), os.path.join(work, pdf_name(data)))
             entry["posted"] = True
+            self.state["reviewed"][entry["id"]] = entry["encounters"]
+            self.state["reviewed"] = dict(list(self.state["reviewed"].items())[-20:])
             self.save()    # from here on a restart must not post it again
             log.info("posted the review of run %s", entry["id"])
         with open(os.path.join(work, "record.json"), encoding="utf-8") as f:
             record = json.load(f)
         history.write_json(history.path(self.dir, entry["visits"][0]["instance"]), record)
-        if entry["by_hand"]:
-            self.state["early"][entry["id"]] = entry["encounters"]
-            self.state["early"] = dict(list(self.state["early"].items())[-20:])
         self.state["queue"].remove(entry)
         self.save()
         shutil.rmtree(work, ignore_errors=True)
@@ -180,32 +213,48 @@ class Service:
                 entry["told"] = True
         self.save()
 
+    def _drop(self, entry):
+        log.error("run %s: its combat log is gone; dropped", entry["id"])
+        text = f"There will be no review of {plain(entry['name'])}: its combat log was deleted before the review was made."
+        self.state["queue"].remove(entry)
+        self.save()
+        shutil.rmtree(self._work(entry["id"]), ignore_errors=True)
+        try:
+            self.post(self.config["discord_webhook_url"], text)
+        except discord.DiscordError as e:
+            log.warning("the comment could not be posted: %s", e)
+            self.toast(text)
+
     # the loop
 
     def watch(self, restart=None):
         next_look = 0
-        code = code_stamp()
+        code = seen = code_stamp()
         clear_request(self.dir, "stop")
         log.info("watching for finished runs")
         while True:
             if clear_request(self.dir, "stop"):
                 log.info("stopped")
                 return
-            if clear_request(self.dir, "run-now"):
-                self.request_latest()
-                next_look = 0
-            if self.now() >= next_look:
+            by_hand = clear_request(self.dir, "run-now")
+            if by_hand or self.now() >= next_look:
                 try:
+                    if by_hand:
+                        self.request_latest()
                     self.check_logs()
                     self.work_queue()
                 except Exception as e:    # a full disk or a locked file must not end the watcher
                     log.error("unexpected error: %s", describe(e))
                 next_look = self.now() + POLL
-                if restart and code_stamp() != code and self.now() - code_stamp() > 60:
+                # Seen twice and a minute old, so an update that is still being written is left to finish.
+                before, seen = seen, code_stamp()
+                if code is None:
+                    code = seen
+                if restart and seen and seen == before != code and self.now() - seen > 60:
                     log.info("the program was updated; restarting")
                     restart()
                     return
-            time.sleep(1)
+            self.sleep(1)
 
 
 def make_report(run, work, previous_file, config, ask=writer.ask_claude, make_pdf=render.pdf, rules_folder=rules.FOLDER):
@@ -221,6 +270,8 @@ def make_report(run, work, previous_file, config, ask=writer.ask_claude, make_pd
     for p in problems:
         log.warning("rules: %s", p)
     if not os.path.exists(file("facts.json")):
+        if any(os.path.isdir(os.path.dirname(v.file)) and not os.path.exists(v.file) for v in run.visits):
+            raise LogGone
         history.write_json(file("facts.json"), facts.compute(run, lambda c, s: rules.for_spec(all_rules, c, s)))
     data = read("facts.json")
     if not data["players"]:
@@ -267,8 +318,12 @@ def describe(error):
 
 
 def code_stamp():
+    """When the program last changed, or None if a file disappears while looking, as during git pull."""
     folder = os.path.dirname(os.path.abspath(__file__))
-    return max(os.stat(os.path.join(folder, n)).st_mtime for n in os.listdir(folder) if n.endswith(".py"))
+    try:
+        return max(os.stat(os.path.join(folder, n)).st_mtime for n in os.listdir(folder) if n.endswith(".py"))
+    except (OSError, ValueError):
+        return None
 
 
 # Small request files let another process talk to the watcher.
@@ -334,9 +389,7 @@ def show_toast(text):
         return
     import base64
     try:
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-                        base64.b64encode(TOAST.encode("utf-16-le")).decode()],
-                       env={**os.environ, "WRR_TOAST": text}, capture_output=True, timeout=30,
-                       creationflags=writer.NO_WINDOW)
+        process.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                     base64.b64encode(TOAST.encode("utf-16-le")).decode()], 30, env={**os.environ, "WRR_TOAST": text})
     except (OSError, subprocess.SubprocessError) as e:
         log.warning("the notification could not be shown (%s)", type(e).__name__)
