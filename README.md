@@ -9,7 +9,7 @@ the numbers, has Claude Code write the text, prints the PDF with Microsoft Edge 
 - Explanations of game mechanics come from the files in `rules/`. Anything else is worded as a question.
 - Combat logs are only read, never changed or deleted.
 
-<img src="docs/tray-menu.png" alt="The menu of the icon: review latest run now, last report, settings, rules folder, log, pause, check for updates and quit" width="245">
+<img src="docs/tray-menu.png" alt="The menu of the icon: review latest run now, last review, settings, rules folder, log, pause, check for updates and quit" width="245">
 
 <p>
   <img src="docs/report-summary.png" alt="First page of a review, with the summary, a table of the players and the comparison with last time" width="49%">
@@ -25,7 +25,7 @@ You need 64-bit Windows 10 or 11, Microsoft Edge, and Claude Code signed in with
 1. Turn on the full combat log in the game: Options, Network, Advanced Combat Logging.
 2. Install the [Chronicle Companion Forever](https://github.com/Emyrk/ChronicleCompanionForever) addon and let it log dungeons. It starts and stops the combat log for
    you. Without an addon, type `/combatlog` when you enter; the log stops when you log out.
-3. In the Discord channel's settings, under Integrations, create a webhook and copy its address.
+3. In the Discord channel's settings, under Integrations, create a webhook and copy its URL.
 4. Download `WoW-run-reports-setup-<version>.exe` from the
    [latest release](https://github.com/frankzotynia10/wow-run-reports/releases/latest) and run it. It asks for the log
    folder and the webhook, checks Claude Code and Edge, and starts the app. It does not need admin rights.
@@ -59,7 +59,7 @@ right-click it for the menu.
 | Menu | What it does |
 | --- | --- |
 | Review latest run now | Makes a review right away, also of a run without a boss. |
-| Last report | What happened to the latest one: posted, failed (it keeps trying) or queued. |
+| Last review | Whether the latest one was posted, failed (it keeps trying) or is queued. |
 | Settings | Log folder, webhook, Claude model, and starting at sign-in. |
 | Rules folder | Your own rules, see below. |
 | Log | The program's own log. |
@@ -135,7 +135,7 @@ a Windows notification.
 | Claude Code is not signed in | Run `claude auth login`, then choose "Review latest run now". |
 | The text did not pass the checks | Usually fixes itself on a later try. The reasons are in the log. |
 | No review at all | Look for a new `WoWCombatLog` file in the Logs folder. If there is none, logging was off. |
-| "There will be no review of ..." | The combat log was deleted before the review was made. The run is dropped. |
+| "Can't review ..." | The combat log was deleted before the review was finished. The run is dropped. |
 | The combat log shows no group members | Advanced Combat Logging is off. |
 | The same review twice | Discord took the first one but its answer got lost. This is rare. |
 

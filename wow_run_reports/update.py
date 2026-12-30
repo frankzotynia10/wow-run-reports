@@ -56,9 +56,9 @@ def newer(open_url=_open):
     except urllib.error.HTTPError as e:
         if e.code == 404:    # nothing was ever released
             return ""
-        failure = "GitHub asked us to wait" if e.code in (403, 429) else f"GitHub answered with error {e.code}"
+        failure = "GitHub is limiting requests, try again later" if e.code in (403, 429) else f"GitHub answered with error {e.code}"
     except Exception as e:
-        failure = f"GitHub could not be reached or gave a strange answer ({type(e).__name__})"
+        failure = f"could not get a valid response from GitHub ({type(e).__name__})"
     if failure:
         raise UpdateError(failure)
     return ""
@@ -75,16 +75,16 @@ def download(version, folder, open_url=_open):
         with open_url(url + ".sha256") as answer:
             wanted = re.match(r"([0-9a-fA-F]{64})(\s|$)", answer.read(1000).decode("ascii", "replace"))
         if not wanted:
-            raise UpdateError("the release has no usable SHA-256")
+            raise UpdateError("the release is missing its checksum")
         with open_url(url) as answer, open(path + ".part", "wb") as f:
             while block := answer.read(1 << 20):
                 size += len(block)
                 if size > MAX_SIZE:
-                    raise UpdateError("the installer is far too big")
+                    raise UpdateError("the download is larger than expected")
                 digest.update(block)
                 f.write(block)
         if digest.hexdigest() != wanted[1].lower():
-            raise UpdateError("the installer does not match its SHA-256")
+            raise UpdateError("the download is damaged (checksum mismatch)")
         os.replace(path + ".part", path)
     except UpdateError:
         clear(folder)
