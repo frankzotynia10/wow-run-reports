@@ -105,8 +105,9 @@ never your login. Without a key, the bot still posts reviews, but it can't answe
 The API is billed separately. Max plans include monthly API credits, but you have to link them to your Console
 organization before you can use them.
 
-With Opus, expect about 40 cents for the first question about a run and a few cents for follow-ups within five
-minutes. Sonnet costs about half as much. The log shows what each question cost.
+With Opus, expect about 20 cents for the first question about a run and 3 or 4 cents for follow-ups within five minutes.
+Sonnet costs about half as much. Now and then an answer doesn't pass the checks and is written again, which costs a few
+cents more. The log shows what each question cost.
 
 The key is also a backup for reviews. If Claude Code isn't installed, is signed out or has hit its usage limit, the app
 uses the key and shows a notification.
@@ -118,8 +119,8 @@ uses the key and shows a notification.
   that thread, you don't need to mention the bot.
 - **Correct a rule:** tell the bot what's wrong and how it really works, such as "Bash has a 45 second cooldown". It
   shows the current rule and the new one with Approve and Reject buttons. Only the bot's owner can use them: the person
-  who created it in the Developer Portal, or the members of the team that owns it. An approved rule is saved in your
-  rules folder and applies from the next review.
+  who created it in the Developer Portal, or the members of the team that owns it, except read-only ones. An approved rule
+  is saved in your rules folder and applies from the next review.
 - **Get a review:** `/review` reviews the latest run again.
 
 Answers follow the same rules as reviews. If the log doesn't show something, the bot says so. If its answer doesn't pass
@@ -129,11 +130,12 @@ the checks, it tells you it couldn't find a reliable answer instead of guessing.
 
 - The bot only reads the webhook's channel and the threads under its reviews. It ignores other bots.
 - It answers 30 questions a day unless you change that in Settings. Corrections and `/review` count too. The count starts
-  over at midnight.
+  over at midnight. Set it to 0 to turn questions and `/review` off.
 - It takes one question at a time, with up to 10 waiting. Reviews go first: if one is due while the bot is answering,
-  the question waits and is answered afterward.
-- Questions asked while the app was closed are answered when it's back, up to 24 hours later. `/review` only works while
-  the bot is online.
+  the question waits and is answered afterward. If a run ends while a `/review` is being written, the new run is
+  reviewed first and the `/review` starts over.
+- Questions asked while the app was closed are answered when it's back, up to 24 hours later. If Discord doesn't take an
+  answer, the bot keeps it and posts it once it can, also within 24 hours. `/review` only works while the bot is online.
 - It knows the last 20 reviewed runs, starting with version 1.1.0.
 
 ## Your own rules
@@ -165,7 +167,7 @@ holds your webhook URL, bot token and API key.
 | `claude_path`, `browser_path` | | Only needed if the app can't find Claude Code or your browser. |
 | `data_dir` | | Where the app keeps its data. Blank means the `data` folder next to `config.json`. |
 
-You can also turn "Start when I sign in to Windows" on or off in the window. Windows keeps track of that one.
+You can also turn "Start when I sign in to Windows" on or off in the window. Windows stores that setting, so it isn't in the file.
 
 ## Updates
 
@@ -174,7 +176,7 @@ the tray icon and choose "Update available". It downloads the installer, checks 
 finishes the review it's working on and restarts. Your settings, history and rules stay the same.
 
 If an update fails, the app goes back to the version you had and tells you. If it doesn't come back at all, for example
-after a power cut during the update, download the installer and run it.
+after a power outage during the update, download the installer and run it.
 
 The SHA-256 catches a damaged download. It can't protect you if someone tampers with the release itself.
 
@@ -192,7 +194,8 @@ choose Log in the tray menu.
 
 If a review fails, the app tries again after 1, 5 and 15 minutes. If it still fails, it posts one comment in Discord with
 the reason, saves the run and keeps trying less often. If it can't reach Discord, you get a Windows notification. A
-`/review` that keeps failing is dropped after those tries, so just ask again later.
+`/review` that keeps failing is dropped after those tries, so just ask again later. With a bad API key, no
+credit or an unknown model, it's dropped right away.
 
 | What you see | What to do |
 | --- | --- |
@@ -202,7 +205,7 @@ the reason, saves the run and keeps trying less often. If it can't reach Discord
 | No review at all | Look for a new `WoWCombatLog` file in the Logs folder. If there isn't one, logging was off. |
 | "Can't review ..." | The combat log was deleted before the review was finished, so the app dropped the run. |
 | The combat log shows no group members | Turn on Advanced Combat Logging in the game. |
-| The same review twice | Discord posted the first one, but the app never got the confirmation. This is rare. |
+| The same review twice | Discord posted the first one, but the app never got the confirmation. If the bot is offline and can't check, the webhook posts the review within the hour, because twice is better than never. This is rare. |
 | Discord bot: needs attention | Click that line in the tray menu. It tells you what to fix. |
 | Discord bot: only posting reviews | Add a Claude API key in Settings. |
 | The bot says the API account is out of credit | Check your credits and spend limit at platform.claude.com. |
@@ -214,9 +217,9 @@ What stays on your PC, in `%LOCALAPPDATA%\WoW run reports`:
 - `data/history` has one file per dungeon with the facts and fixes of the latest run and the one before it. That's what
   "since last time" compares with.
 - `data/runs` has the details of the last 20 reviewed runs, for questions: deaths, pulls, who cast what, the review text
-  and the ids of the Discord messages. Each file is about 130 KB. It never contains lines copied from the combat log.
-- `data/bot.json` has the ids of the messages the bot has handled, today's count and the last 50 rule changes people
-  suggested.
+  and the ids of the Discord messages. Each file is about 150 KB. It never contains lines copied from the combat log.
+- `data/bot.json` has the ids of the messages the bot has handled, today's count, the last 50 rule changes people
+  suggested and answers that still have to be posted.
 - `data/state.json` is the queue, and `data/wrr.log` is the log. The log never contains your webhook URL, bot token or
   API key.
 - The PDF and its working files are deleted once the review is posted.
@@ -227,7 +230,8 @@ What's sent out:
   last time.
 - **To Anthropic, for a question:** the saved details of that run, the rules, the question, the Discord name of the person
   asking and the last few messages in the thread.
-- **To Discord:** the review as a PDF, short comments when a review fails, and the bot's answers.
+- **To Discord:** the review as a PDF, short comments when a review fails, and what the bot says: answers, suggested
+  rule changes and replies to `/review`.
 - **To GitHub:** only the daily update check. It says nothing about you or your PC.
 
 Combat logs never leave your PC.

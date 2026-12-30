@@ -95,6 +95,7 @@ SMALL = {w: str(i) for i, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
     "nineteen twenty".split())} | {"thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70", "eighty": "80",
                                    "ninety": "90"}
+ATTEMPT = re.compile(r"\{\{\s*boss\.([a-z0-9-]+)\.\d+\.name\s*\}\}(?!['’])")
 LINK = re.compile(r"(?:\w+://|www\.|discord\.gg/|discord(?:app)?\.com/)\S+", re.I)
 
 
@@ -180,7 +181,21 @@ class Checker(validate.Checker):
 
     def message(self, answer):
         """The text to post. Only call this for an answer that passed the checks."""
-        return " ".join(self.fill(i["text"]).strip() for i in answer["items"])
+        return self.fill(self._which_boss(" ".join(i["text"].strip() for i in answer["items"])))
+
+    def _which_boss(self, text):
+        """"1st attempt" becomes "1st attempt on Old Grumble" where nothing says which boss is meant."""
+        bosses = {b["key"]: b["name"] for b in self.data["bosses"]}
+        found, before = claims.sentences(text), ""
+        several = len({m[1] for m in ATTEMPT.finditer(text)}) > 1
+        for i, sentence in enumerate(found):
+            def one(m):
+                near = self.fill(sentence if several else before + sentence)
+                return m[0] if m[1] not in bosses or bosses[m[1]] in near else f"{m[0]} on {bosses[m[1]]}"
+            said = ATTEMPT.sub(one, sentence, count=0 if several else 1)
+            before += said + " "
+            found[i] = said
+        return " ".join(found)
 
     # rule changes
 

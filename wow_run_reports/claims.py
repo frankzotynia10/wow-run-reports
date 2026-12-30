@@ -18,7 +18,7 @@ UNKNOWN = re.compile(
     rf"\b(?:we|i|you|anyone|the logs?|the data|it)\s+(?:can\s?not|can['’]t|could\s?n['’]t|could not|do not|don['’]t)\s+(?:\w+ly\s+|even\s+)?(?:tell|say|see|know|show|work out|answer|be sure)\b|"
     rf"\b(?:can\s?not|can['’]t|is{_NOT}|is not|are{_NOT}|are not|was{_NOT}|was not)\s+(?:be\s+)?(?:told|seen|known|shown|recorded|logged|tracked|answered|worked out|possible to (?:tell|say|see|know))\b|"
     rf"\b(?:is|are)\s*{_NOT}\s+(?:(?:something|part|anything)\s+)?(?:of\s+|in\s+|that\s+)*(?:the|this|our)\s+(?:combat\s+)?{_LOG}|"
-    rf"\bno way to (?:tell|say|see|know)\b|{_LOG}\s+(?:only\s+(?:shows?|has|have|lists?|records?|tells?)|(?:shows?|has|have|holds?|says?|gives?)\s+(?:no|nothing|neither))\b|"
+    rf"\bno way to (?:tell|say|see|know)\b|\b(?:is|are)\s+missing\W*$|{_LOG}\s+(?:only\s+(?:shows?|has|have|lists?|records?|tells?)|(?:shows?|has|have|holds?|says?|gives?)\s+(?:no|nothing|neither))\b|"
     rf"\bit\s+has\s+nothing\s+(?:on|about)\b|\b(?:it|this|that)\s+only\s+(?:shows|lists|records|tells|covers)\b|\b(?:is|are)\s+(?:only\s+)?(?:listed|shown|logged|recorded|counted)\b|"
     rf"\bnothing in (?:the|this) {_LOG}|\b(?:is|are|stays?|remains?)\s+(?:unknown|unclear)\b", re.I)
 
@@ -30,7 +30,7 @@ _CUT = re.compile(rf",?\s+{_JOINS}\b\s*|,\s+|"
 INDIRECT = re.compile(r"\b(?:whether|if|how|why)\b[^,.;:]*", re.I)
 _INDIRECT = re.compile(r"^\W*(?:and |or |nor )?(?:only |just |not )?(?:what|which|who|whose|why|how|where|when|whether|if|or|nor)\b", re.I)
 _PAST = re.compile(r"\b(?:was|were|wasn['’]t|weren['’]t|did|didn['’]t|had|hadn['’]t|got|took|went|came|died|fell|rose|kept|left|made|ran|held|stood|began|"
-                   r"lost|outran|gave|saw|found|led|won|dealt|spent|brought|knew|grew|broke|drew|threw|beat|sat|sent|meant|built|(?!need|speed|indeed|bleed|feed|exceed|proceed|succeed)\w{2,}ed)\b", re.I)
+                   r"lost|outran|wore|struck|caught|fought|felt|gave|saw|found|led|won|dealt|spent|brought|knew|grew|broke|drew|threw|beat|sat|sent|meant|built|(?!need|speed|indeed|bleed|feed|exceed|proceed|succeed)\w{2,}ed)\b", re.I)
 _MAYBE_PAST = re.compile(r"\b(?:hit|cast|put|let|hurt|cut|set|cost|spread)\b", re.I)    # the same in the present
 _KIND = r"(?:bosses|enemies|mobs|creatures|adds|demons|undead|elementals|humanoids|beasts|casters|tanks|healers|players|paladins|warriors|hunters|druids|" \
         r"priests|mages|rogues|shamans|warlocks|bears|pets|spells|abilities|cooldowns|heals|interrupts|buffs|debuffs|potions|trinkets|fights|pulls|groups|people)"
@@ -47,6 +47,7 @@ _THIS = re.compile(r"^\W*(?:and\s+|which\s+)?(?:that|this|those|these|there|here
 _ORDER = re.compile(r"^\W*(?:and\s+|then\s+|so\s+|please\s+|just\s+)*(?:save|use|keep|hold|wait|pop|cast|focus|stand|kill|interrupt|stop|start|try|avoid|move|pull(?! by)|swap|switch|"
                     r"stay|heal|taunt|burn|press|bring|wear|get|make|let|watch|spread|stack|dispel|kick|do|don['’]t|never|always|remember|drink|eat|equip|respec|take|go)\b", re.I)
 _ASKS = re.compile(r"^\W*(?:does|do|did|is|are|was|were|has|have|had|can|could|would|should|what|which|who|how|why|when|where)\b", re.I)
+_HERE = re.compile(r"^\W*here (?:are|is) (?:the|each|all|our) [^,.;]*[,.:]?$", re.I)
 _ASIDE = re.compile(r"^\W*(?:when|if|while|once|and if|and when)\b", re.I)
 
 
@@ -61,6 +62,8 @@ def not_only_unknown(text):
     """The first part of a text that does more than say what the log can't tell, or ""."""
     for sentence in sentences(text):
         for clause in _split(_JOIN, sentence):
+            if _HERE.search(clause) and NAME not in clause:    # "so here are the pulls"
+                continue
             if not says_unknown(clause):
                 return clause
             known = False
