@@ -3,16 +3,42 @@ import datetime
 import os
 import re
 
+from . import config
+
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 LOCAL_SOURCES = ("combat log", "tooltip", "player")
-FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules")
+FOLDER = os.path.join(config.ROOT, "rules")    # these ship with the program
+OWN = os.path.join(config.HOME, "rules")       # the user's; the same folder when running from source
+OWN_README = """\
+Your own rules for WoW run reports go in this folder. Updates never change it.
+
+The program has its own rules. A rule here with the same id is used instead of the program's, and a rule
+with a new id is added. Rules that you do not have here keep coming from the program, so only copy what
+you want to change.
+
+Make a text file named after the class, or the class and spec, that ends in .md: hunter.md or
+druid-bear.md. The program's own files are good examples:
+
+  {folder}
+
+How a rule is written: https://github.com/frankzotynia10/wow-run-reports/blob/main/rules/README.md
+
+The files are read again for every report. To look for mistakes, run this in a terminal:
+
+  "{program}" check-rules
+"""
+
+
+def blocks(text):
+    """The text of each rule, from its ## line on. What comes before the first one is a note."""
+    return re.split(r"(?m)^(?=## )", text.lstrip("\ufeff").replace("\r\n", "\n"))[1:]
 
 
 def parse(text, where=""):
     """Returns (rules, problems). A rule with a problem is left out."""
     rules, problems = [], []
-    for block in re.split(r"(?m)^## ", text.lstrip("\ufeff").replace("\r\n", "\n"))[1:]:
-        head, _, body = block.partition("\n")
+    for block in blocks(text):
+        head, _, body = block[3:].partition("\n")
         rule = {"id": head.strip(), "status": "", "source": "", "checked": "", "spells": [], "values": {}, "text": ""}
         errors = [] if ID.match(rule["id"]) else ["the id may only have lower case letters, digits and hyphens"]
         lines = body.split("\n")
@@ -47,8 +73,36 @@ def parse(text, where=""):
     return rules, problems
 
 
-def load(folder=FOLDER):
-    """Returns ({file name without .md: [rules]}, problems)."""
+def load(folder=None):
+    """Returns ({file name without .md: [rules]}, problems).
+
+    Without a folder: the program's rules with the user's on top. A rule of the user's replaces the program's rule
+    with the same id, in whatever file it is.
+    """
+    if folder:
+        return _read(folder)
+    files, problems = _read(FOLDER)
+    if os.path.normcase(os.path.abspath(OWN)) == os.path.normcase(os.path.abspath(FOLDER)):
+        return files, problems
+    own, bad = _read(OWN)
+    ids = {r["id"] for found in own.values() for r in found}
+    files = {name: [r for r in found if r["id"] not in ids] for name, found in files.items()}
+    for name, found in own.items():
+        files[name] = found + files.get(name, [])
+    return files, problems + [f"your {p}" for p in bad]
+
+
+def prepare_own():
+    """Makes the user's folder, with a note in it that says what it is for."""
+    if OWN == FOLDER:
+        return
+    os.makedirs(OWN, exist_ok=True)
+    text = OWN_README.format(folder=FOLDER, program=os.path.join(os.path.dirname(config.ROOT), "wrr.exe"))
+    with open(os.path.join(OWN, "README.txt"), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _read(folder):
     files, problems, seen = {}, [], {}
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if not name.endswith(".md") or name.lower() == "readme.md":

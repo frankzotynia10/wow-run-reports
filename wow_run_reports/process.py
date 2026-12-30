@@ -4,12 +4,23 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+LOOK = 0.5    # seconds between looks at interrupted()
+
+
+class Interrupted(BaseException):
+    """The watcher was told to stop. Not an Exception, so no error handling takes it for a failed report."""
+
+
+def interrupted():
+    """The watcher puts its own check here while it runs."""
+    return False
 
 
 def run(args, timeout, text=b"", cwd=None, env=None):
-    """Returns (exit code, stdout, stderr). Raises OSError or subprocess.TimeoutExpired.
+    """Returns (exit code, stdout, stderr). Raises OSError, subprocess.TimeoutExpired or Interrupted.
 
     Output goes to files, not pipes: a child that is left behind keeps a pipe open, and reading it would never end.
     """
@@ -19,7 +30,16 @@ def run(args, timeout, text=b"", cwd=None, env=None):
         process = subprocess.Popen(args, stdin=given, stdout=out, stderr=err, cwd=cwd, env=env, creationflags=NO_WINDOW,
                                    start_new_session=sys.platform != "win32")
         try:
-            code = process.wait(timeout)
+            end = time.monotonic() + timeout
+            while True:
+                try:
+                    code = process.wait(max(0, min(LOOK, end - time.monotonic())))
+                    break
+                except subprocess.TimeoutExpired:
+                    if interrupted():
+                        raise Interrupted from None
+                    if time.monotonic() >= end:
+                        raise
         except BaseException:
             stop(process)
             raise
