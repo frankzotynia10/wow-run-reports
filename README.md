@@ -9,6 +9,15 @@ the numbers, has Claude Code write the text, prints the PDF with Microsoft Edge 
 - Explanations of game mechanics come from the files in `rules/`. Anything else is worded as a question.
 - Combat logs are only read, never changed or deleted.
 
+<img src="docs/tray-menu.png" alt="The menu of the icon: review latest run now, last report, settings, rules folder, log, pause, check for updates and quit" width="245">
+
+<p>
+  <img src="docs/report-summary.png" alt="First page of a review, with the summary, a table of the players and the comparison with last time" width="49%">
+  <img src="docs/report-player.png" alt="A player's page of a review, with what is working and what to change" width="49%">
+</p>
+
+A real run, with the player names changed.
+
 ## Install
 
 You need 64-bit Windows 10 or 11, Microsoft Edge, and Claude Code signed in with your account.
