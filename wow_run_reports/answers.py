@@ -7,7 +7,7 @@ import datetime
 import json
 import re
 
-from . import classes, details, rules as rule_files, validate, writer
+from . import claims, classes, compact, details, rules as rule_files, validate, writer
 
 ATTEMPTS = 3
 TIMEOUT = 300
@@ -47,11 +47,13 @@ GAME MECHANICS
 - You may only explain how a spell, class or game system works by citing a rule from the rules list. Do not use anything you
   remember about the game. Every item has a basis:
   - "log": only what the data shows, and plain advice that follows from it. At least one placeholder. rules is [].
+    Tell what happened in this run, in the past tense. Advice names the player it is for: "Anna could use it sooner".
+    Nothing about how bosses, classes, spells or fights are in general.
   - "rule": uses one or more confirmed rules. List their ids in rules. It has to be about the spell in that rule, and name it.
   - "question": anything about mechanics that no confirmed rule says. Worded as a real question, with a question mark.
     Also for asking the person what they mean.
   - "unknown": says that the log can't tell. Use the words "can't tell from the log", "the log doesn't show" or similar, say
-    what is missing, and nothing else. No placeholder is needed. rules is [].
+    what is missing, and nothing else. What the log does show goes in an item of its own. No placeholder is needed. rules is [].
 - What a rule does not say, you do not know. In a question, only ask; do not state what you are unsure of.
 - A number from a rule is written {{rule.<rule id>.<value name>}} and only in an item that lists that rule.
 - The log does not show why someone did something, what they said, saw or meant, where they stood, or their gear or talents.
@@ -71,18 +73,6 @@ HOW TO ANSWER
   which character they mean.
 - A person can write in another language. Answer in English.
 
-IDS IN THE EVENTS
-- Under a death, ["death.1.4", "hit", "Some Boss", "Melee", {"before": "3 seconds", "amount": "120"}] means that
-  {{death.1.4.before}} prints "3 seconds" and {{death.1.4.amount}} prints "120". "before" is the time before the death.
-- ["death.1.from.2", source, spell, amount, hits] gives {{death.1.from.2}} for the amount and {{death.1.from.2.hits}} for the hits.
-- pull.7: {"length": "40 seconds"} gives {{pull.7.length}}. pull.7.casts.anna: {"swipe": "9 casts"} gives
-  {{pull.7.casts.anna.swipe}}. It lists every spell that player cast in that pull, so what is missing was not cast.
-- ["pull.7.use.1", player, spell, time] and ["pull.7.stop.1", player, spell, enemy, what was stopped, how sure, time] give
-  {{pull.7.use.1}} and {{pull.7.stop.1}}, the time since the pull began.
-- The program did not work out totals over several pulls or deaths. Do not add things up yourself, and only say "most" or
-  "biggest" when you compared all of them.
-- Numbers in the review and in the messages are there to understand them. To print one, use the placeholder of the fact.
-
 RULE CHANGES
 - id: the id of the rule to change. Only if no rule in the list is about this, a new id: lower case letters and hyphens.
 - scope: one of the scopes in the data. For a rule that exists, it is not used.
@@ -95,10 +85,8 @@ RULE CHANGES
 
 Answer with one JSON object that matches the schema and nothing else.
 """
-INSTRUCTIONS = INTRO + KINDS + writer.NUMBERS + MECHANICS + writer.STYLE + WHAT
+INSTRUCTIONS = INTRO + KINDS + writer.NUMBERS + compact.GUIDE + MECHANICS + writer.STYLE + WHAT
 
-UNKNOWN = re.compile(r"\b(?:can(?:not| not|['’]t) (?:tell|say|see|know)|(?:does|do|did)(?: not|n['’]t) (?:show|say|tell|record|track|cover|"
-                     r"include|know|have|hold)|(?:is|are)(?: not|n['’]t) in)\b", re.I)
 # Characters that mean something in Discord or in the rules files.
 MARKUP = re.compile(r"[<>{}@#*_`~|\\\[\]\r\n]|https?:|www\.|discord\.gg", re.I)
 NOT_A_RULE = re.compile(r"\b(?:ignore (?:all|any|previous|the)|instructions?|prompts?|webhooks?|passwords?|tokens?|api keys?)\b", re.I)
@@ -149,14 +137,43 @@ class Checker(validate.Checker):
         return self.errors
 
     def _answer_item(self, item, where):
+        """The checks of a report, and on top of those every sentence is looked at by itself, see claims.py."""
         if isinstance(item, dict) and item.get("basis") == "unknown":
-            self.text(item.get("text"), where, limit=400)
-            if not UNKNOWN.search(str(item.get("text"))):
-                self.errors.append(f"{where}: basis unknown has to say that the log doesn't show it")
+            self.text(item.get("text"), where, "unknown", limit=400)
             if item.get("rules"):
                 self.errors.append(f"{where}: basis unknown cannot cite rules")
-        else:
-            self._item(item, where, self.group_rules, [("text", 500)])
+            more = claims.not_only_unknown(self._masked(item.get("text")))
+            if more:
+                self.errors.append(f"{where}: '{self._readable(more)}' does more than say what the log doesn't show; leave it out, or make it "
+                                   "an item of its own")
+            return
+        self._item(item, where, self.group_rules, [("text", 500)])
+        if self.errors:
+            return
+        rules = [r for r in self.group_rules if r["id"] in item["rules"]]
+        words = lambda text: {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())}
+        known = words(" ".join([r["text"] for r in rules] + [s for r in rules for s in r["spells"]])) - words("when with that this from they have more")
+        for sentence in claims.sentences(self._masked(item["text"])):
+            claim = claims.loose(sentence, item["basis"] == "question")
+            if claim and not (item["basis"] == "rule" and (claims.NAME in claim or known & words(claim))):
+                self.errors.append(f"{where}: '{self._readable(claim)}' says how the game works in general or gives general advice; only say "
+                                   "what happened in this run, or cite the rule that says so")
+
+    def _mechanics(self, value, basis, rules, err):
+        """"We can't tell whether Volley scales with intellect" claims nothing."""
+        if basis == "unknown":
+            basis = "log"
+            value = " ".join(claims.INDIRECT.sub("", s) if claims.says_unknown(s) else s for s in claims.sentences(value))
+        super()._mechanics(value, basis, rules, err)
+
+    def _masked(self, text):
+        text = validate.PLACEHOLDER.sub(claims.VALUE, str(text or ""))
+        for m, mark in self.masks:
+            text = m.sub(mark, text)
+        return text
+
+    @staticmethod
+    def _readable(text): return re.sub("[\x00-\x02]", "...", text)
 
     def message(self, answer):
         """The text to post. Only call this for an answer that passed the checks."""
@@ -223,24 +240,21 @@ class Checker(validate.Checker):
 
 def build_prompt(detail, checker, question, name, context=()):
     """context: (name, text) of the messages before this one in the thread."""
-    lines = lambda d: "\n".join(json.dumps([k, validate.shown(v), v["label"]], ensure_ascii=False) for k, v in d.items())
     show = lambda x: json.dumps(x, ensure_ascii=False)
     tidy = lambda t, most: LINK.sub("(link)", " ".join(t.split()))[:most]
-    data = [f"Dungeon: {show(detail['dungeon'])}. Date: {detail['date']}.", "Players (key, name, class and role):"]
-    data += [show([p["key"], p["name"], p["role_label"]]) for p in detail["players"]]
-    data.append("\nFacts (id, text that gets printed, what it is):\n" + lines({**detail["facts"], **detail["more"]}))
+    data = [f"Dungeon: {detail['dungeon']}. Date: {detail['date']}.", "Players (key, name, class and role):"]
+    data += [f"{p['key']}, {p['name']}, {p['role_label']}" for p in detail["players"]]
+    data.append("\nFacts\n" + compact.facts({**detail["facts"], **detail["more"]}, detail))
     if detail.get("previous"):
-        data.append("\nThe run before this one:\n" + lines(detail["previous"]["facts"]))
-        data.append("Fixes the review before this one gave (player, fix, what was measured, last time, this time, result):")
-        data += [show([f["player"], f["fix"], f["label"], f["last"], f["now"], f["result"]]) for f in detail["previous"]["fixes"]] or ["none"]
-    data.append("\nDeaths, each with the events before it, and pulls in order:\n" + details.rows(detail))
-    data.append("\nRules (they belong to the class of the players they are listed for):")
-    for r in checker.group_rules:
-        who = [p for p, rs in checker.rules.items() if r in rs]
-        data.append(show({"id": r["id"], "for": who, "status": r["status"], "spells": r["spells"], "values": r["values"], "text": r["text"]}))
-    data.append("Scopes for a new rule: " + show(checker.scopes))
+        data.append("\nThe run before this one\n" + compact.facts(detail["previous"]["facts"], detail, "prev."))
+        data.append("Fixes the review before this one gave (player: fix; last time; this time; result):")
+        data += [f"{f['player']}: {f['fix']}; {f['last']}; {f['now']}; {f['result']}"
+                 for f in detail["previous"]["fixes"]] or ["none"]
+    data.append("\nDeaths and pulls, in order" + compact.events(detail))
+    data.append("\nRules, confirmed unless it says otherwise (id, values, text)\n" + compact.rules(checker))
+    data.append("Scopes for a new rule: " + ", ".join(checker.scopes))
     if detail.get("report"):
-        data.append("\nThe review they read:\n" + show(detail["report"]))
+        data.append("\nThe review they read, with the ids of the rules it used\n" + compact.review(detail["report"]))
     same = len(data)    # up to here it is the same for every question about this run, so the API can keep it for a while
     if context:
         data.append("\nEarlier messages in this thread (who, what):")

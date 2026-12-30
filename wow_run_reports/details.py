@@ -18,6 +18,7 @@ log = logging.getLogger("wrr")
 BEFORE = 15.0         # seconds before a death that are kept
 MOST_EVENTS = 60      # for one death
 KEEP = 20             # runs
+FLOW = ("damage", "healing", "taken")
 SHORT = 3.0           # seconds; what is left of a fight around a boss attempt and is shorter than this is not a pull
 RUN_ID = re.compile(r"\d+-\d+")
 
@@ -202,7 +203,7 @@ def secs(x): return f"{x:.1f} second{'' if round(x, 1) == 1 else 's'}".replace("
 
 
 def values(detail):
-    """id -> fact, for everything that is not in the report's own facts. The prompt shows most of these as rows."""
+    """id -> fact, for everything that is not in the report's own facts. compact.py shows these in the prompt."""
     out = {}
     names = {p["key"]: p["name"] for p in detail["players"]}
 
@@ -227,7 +228,12 @@ def values(detail):
                 amount, "amount")
             put(f"{id}.from.{i}.hits", plural(hits, "hit"), f"{what}: number of hits from {source or 'an unknown source'}, {spell}, {window}",
                 hits, "count")
+        nth = Counter()
         for i, (before, kind, source, spell, amount, over, health) in enumerate(d["events"], 1):
+            if kind == "cast":
+                nth[spell] += 1
+                put(f"{id}.cast.{slug(spell)}.{nth[spell]}", secs(before), f"{what}: {who} cast {spell}, time before the death", before, "seconds")
+                continue
             row = f"{what}: {kind}, {source}, {spell}"
             put(f"{id}.{i}.before", secs(before), f"{row}: time before the death", before, "seconds")
             if amount is not None:
@@ -247,7 +253,7 @@ def values(detail):
         put(f"{id}.deaths", plural(p["deaths"], "death"), f"{what}: player deaths", p["deaths"], "count")
         for name, count in p["enemies"].items():
             put(f"{id}.enemy.{slug(name)}", number(count), f"{what}: number of {name}", count, "count")
-        for kind in ("damage", "healing", "taken"):
+        for kind in FLOW:
             for who, amount in p.get(kind, {}).items():
                 put(f"{id}.{kind}.{who}", number(amount), f"{what}: {names.get(who, who)}, {kind}", amount, "amount")
         for who, casts in p["casts"].items():
@@ -255,8 +261,11 @@ def values(detail):
                 put(f"{id}.casts.{who}.{slug(spell)}", plural(count, "cast"), f"{what}: {names.get(who, who)}, {spell}", count, "count")
         for spell, count in p["enemy_casts"].items():
             put(f"{id}.enemy_casts.{slug(spell)}", plural(count, "cast"), f"{what}: enemy {spell} casts started", count, "count")
-        for i, (at, who, spell) in enumerate(p["uses"], 1):
-            put(f"{id}.use.{i}", secs(max(0, at)), f"{what}: {names.get(who, who)} used {spell}, time since the pull began", at, "seconds")
+        nth = Counter()
+        for at, who, spell in p["uses"]:
+            nth[who, spell] += 1
+            put(f"{id}.use.{who}.{slug(spell)}.{nth[who, spell]}", secs(max(0, at)),
+                f"{what}: {names.get(who, who)} used {spell}, time since the pull began", at, "seconds")
         for i, (at, who, spell, enemy, stopped, how) in enumerate(p["stops"], 1):
             put(f"{id}.stop.{i}", secs(max(0, at)), f"{what}: {names.get(who, who)} stopped {stopped} with {spell} ({how})", at, "seconds")
     return out
@@ -264,43 +273,6 @@ def values(detail):
 
 def _pull_name(n, pull):
     return f"{ordinal(pull['attempt'])} attempt on {pull['boss']}" if pull["boss"] else f"{ordinal(n)} pull"
-
-
-def rows(detail):
-    """The deaths and pulls as short lines for the prompt. Every id in them is one of values()."""
-    row = lambda *x: json.dumps(x[0] if len(x) == 1 else x, ensure_ascii=False, separators=(",", ":"))
-    v = values(detail)
-    text = lambda id: v[id]["text"] if id in v else ""
-    out = []
-    for n, d in enumerate(detail["deaths"], 1):
-        id = f"death.{n}"
-        out.append(f"\n{id}: " + row({"who": d["player"], **{k: text(f"{id}.{k}") for k in (
-            "name", "time", "pull", "into_pull", "window", "taken", "healed")}}))
-        out += [row(f"{id}.from.{i}", source, spell, text(f"{id}.from.{i}"), text(f"{id}.from.{i}.hits"))
-                for i, (source, spell, _, _) in enumerate(d["hits"], 1)]
-        if d["cut"]:
-            out.append("(the oldest events and some casts are left out here)")
-        out += [row(f"{id}.{i}", kind, source, spell, {k: text(f"{id}.{i}.{k}") for k in ("before", "amount", "over", "health")
-                                                     if f"{id}.{i}.{k}" in v})
-                for i, (_, kind, source, spell, *_) in enumerate(d["events"], 1)]
-    for n, p in enumerate(detail["pulls"], 1):
-        id = f"pull.{n}"
-        first = {k: text(f"{id}.{k}") for k in ("name", "time", "into_run", "length", "enemies", "deaths")}
-        if p["boss"]:
-            first |= {"boss": p["boss"], "result": p["result"]}
-        out.append(f"\n{id}: " + row(first))
-        for kind in ("enemy", "damage", "healing", "taken", "enemy_casts"):
-            found = {i[len(f"{id}.{kind}."):]: x["text"] for i, x in v.items() if i.startswith(f"{id}.{kind}.")}
-            if found:
-                out.append(f"{id}.{kind}: " + row(found))
-        for who in p["casts"]:
-            found = {slug(spell): text(f"{id}.casts.{who}.{slug(spell)}") for spell in p["casts"][who]}
-            if found:
-                out.append(f"{id}.casts.{who}: " + row(found))
-        out += [row(f"{id}.use.{i}", who, spell, text(f"{id}.use.{i}")) for i, (_, who, spell) in enumerate(p["uses"], 1)]
-        out += [row(f"{id}.stop.{i}", who, spell, enemy, stopped, how, text(f"{id}.stop.{i}"))
-                for i, (_, who, spell, enemy, stopped, how) in enumerate(p["stops"], 1)]
-    return "\n".join(out)
 
 
 # the files

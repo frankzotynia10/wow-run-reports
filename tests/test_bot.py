@@ -212,10 +212,8 @@ class Checks(WithBot):
         import re
         checker = self.checker()
         prompt = answers.build_prompt(self.detail, checker, "Why?", "Anna")
-        rows = prompt.split("<data>\n")[-1]
         ids = list(details.values(self.detail))
         self.assertGreater(len(ids), 80)
-        self.assertIn("death.4.from.1", rows)
         for i in ids:
             self.assertEqual(self.errors(say(("It was {{%s}} here." % i, "log", ()))), "", i)
         self.assertNotIn(self.dir, prompt)
