@@ -630,7 +630,7 @@ class Settings(Home):
         self.assertIn("That folder doesn't exist", settings.apply("/no/such/folder", URL, "", True))
         self.assertIn("webhook", settings.apply(self.dir, "", "", True))
         wrong = settings.apply(self.dir, "https://example.com/webhooks/very-secret", "", True)
-        self.assertIn("not a Discord webhook", wrong)
+        self.assertIn("look like a Discord webhook", wrong)
         self.assertNotIn("secret", wrong)
         self.assertEqual((self.sign_in, config.read()["log_dir"]), ([], config.DEFAULTS["log_dir"]))
         self.assertEqual(settings.apply(f' "{self.dir}" ', f" {URL} ", " opus ", False), "")
@@ -879,7 +879,7 @@ class Installing(Home):
             new = self.write(os.path.join(self.dir, "Start menu.lnk"), "starts the app")
             code, text = self.move(button=new)
             self.assertEqual((code, self.read(old), os.path.exists(self.config)), (0, "starts the app", True))
-            self.assertIn("keeps working", text)
+            self.assertIn("will keep working", text)
             self.assertNotIn("PROBLEM", text)
         self.assertEqual([f for f in os.listdir(self.old) if "lnk" in f], ["Review latest run.lnk"])
 
