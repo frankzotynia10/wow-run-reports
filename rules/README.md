@@ -1,19 +1,25 @@
 # Rules files
 
-The writer may only explain game mechanics that are written down here. Anything else it wants to say
-about how a spell works comes out as a question. The files are read fresh for every report, so nothing
-needs a restart.
+Reviews and the Discord bot may only explain game mechanics that are written down here. Anything else they want to say
+about how a spell works is worded as a question. The files are read again for every review and every question, so you
+don't need to restart anything.
 
-These files ship with the app. In the installed app, do not edit them: an update replaces them. Put your
-own rules in `%LOCALAPPDATA%\WoW run reports\rules` ("Rules folder" in the menu of the icon). A rule
-there with the same id is used instead of the one here, for the same class or spec, also when it is in a
-file with another name. A new id is added, and needs a file with one of the names below. If your version
-has a mistake in it, the one here is used. To stop a rule from being stated as a fact, copy it and set
-its status to `unconfirmed`. When running from source there is only this folder.
+The files in this folder ship with the app. If you installed the app, don't edit them, because updates replace them. Put
+your own rules in `%LOCALAPPDATA%\WoW run reports\rules` instead (right-click the tray icon and choose "Rules folder"):
+
+- A rule with the same id replaces the one here for the same class or spec, even if your file has a different name.
+- A rule with a new id is added. Its file needs one of the names below.
+- If your version has a mistake in it, the one here is used.
+- To stop a rule from being stated as a fact, copy it and set its status to `unconfirmed`.
+
+Corrections that people suggest in Discord are saved in that folder too, once the bot's owner approves them. They have
+`player` as their source.
+
+If you run the app from source, this is the only folder.
 
 ## Which file is used
 
-One file per spec, named `<class>-<spec>.md`. Capitals do not matter. `<class>.md` applies to every spec
+One file per spec, named `<class>-<spec>.md`. Capitals don't matter. `<class>.md` applies to every spec
 of that class. If both exist, both are used.
 
 | File | Used for |
@@ -23,7 +29,7 @@ of that class. If both exist, both are used.
 | `hunter.md` | Hunters of any spec |
 | `warrior-fury.md` | Fury warriors |
 
-Spec names the program can detect:
+Specs the app can detect:
 
 - druid: `bear`, `cat`, `balance`, `restoration`
 - hunter: none, use `hunter.md`
@@ -35,14 +41,14 @@ Spec names the program can detect:
 - warlock: none, use `warlock.md`
 - warrior: `fury`, `arms`, `protection`
 
-`check-rules` reports rules in a file with any other name, because they are never used.
+`check-rules` reports rules in a file with any other name, because they're never used.
 
-Without a file, the player still gets a full section. Mechanics in it are worded as questions.
+A player without a rules file still gets a full section. Any mechanics in it are worded as questions.
 
 ## Format
 
-Each rule starts with `## ` and its id. Then come `name: value` lines, a blank line, and the rule in
-plain words. Everything before the first `## ` is a note for you and is ignored.
+Each rule starts with `## ` and its id. After that come `name: value` lines, a blank
+line and the rule in plain words. Everything before the first `## ` is a note to yourself and is ignored.
 
 ```markdown
 # Bear druid
@@ -70,16 +76,16 @@ Demoralizing Roar and Demoralizing Shout may not stack.
 
 | Line | Needed | Meaning |
 | --- | --- | --- |
-| `## id` | yes | Lower case letters, digits and hyphens. Must be unique across all files. Do not rename it later. |
+| `## id` | yes | Lower case letters, digits and hyphens. Must be unique across all files. Don't rename it later. |
 | `status` | yes | `confirmed` or `unconfirmed`. Unconfirmed rules can only be used as questions. |
-| `source` | yes | An `http` or `https` address, `combat log` for something measured in our own logs, `tooltip` for something read in the game, or `player` for something one of us knows from playing. |
+| `source` | yes | A link, `combat log` for something measured in our own logs, `tooltip` for something read in the game, or `player` for something one of us knows from playing. |
 | `checked` | yes | The date you last checked it, `YYYY-MM-DD`. |
 | `spells` | no | Spell names as the log writes them, separated by commas. |
 | `value <name>` | no | A number the report may quote, with its unit. Lower case letters, digits and hyphens in the name. Repeat the line for more values. |
 | text | yes | One or more lines after the blank line. |
 
-The writer never types a number. It writes `{{rule.bear-swipe-targets.targets}}` and the program fills in
-"3 enemies". A number that only appears in the text cannot be quoted, so add a `value` line for any
+Claude never types a number. It writes `{{rule.bear-swipe-targets.targets}}` and the app fills in
+"3 enemies". A number that only appears in the text can't be quoted, so add a `value` line for any
 number worth printing.
 
 A rule with a mistake in it is skipped and the rest of the file still works. Check your edits with:
@@ -88,5 +94,5 @@ A rule with a mistake in it is skipped and the rest of the file still works. Che
 python wrr.py check-rules
 ```
 
-In the installed app: `& "$env:LOCALAPPDATA\Programs\WoW run reports\wrr.exe" check-rules`. It checks
-both folders.
+In the installed app, run `& "$env:LOCALAPPDATA\Programs\WoW run reports\wrr.exe" check-rules`. It
+checks both folders.
