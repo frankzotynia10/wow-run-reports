@@ -118,9 +118,9 @@ value duration: 40 seconds
 Faerie Fire lasts 40 seconds in our logs.
 
 ## bear-cleave-facing
-status: unconfirmed
-source: combat log
+status: confirmed
+source: player
 checked: 2026-12-29
 spells: Cleave
 
-Enemy Cleave may only reach players near the front of the enemy, so facing packs away from the group may avoid it.
+Enemy Cleave only hits players in front of the enemy. The tank should face packs away from the group, and everyone else should stand behind the enemy.

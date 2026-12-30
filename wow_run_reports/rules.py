@@ -4,7 +4,7 @@ import os
 import re
 
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-LOCAL_SOURCES = ("combat log", "tooltip")
+LOCAL_SOURCES = ("combat log", "tooltip", "player")
 FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules")
 
 
@@ -33,7 +33,7 @@ def parse(text, where=""):
         if rule["status"] not in ("confirmed", "unconfirmed"):
             errors.append("status must be confirmed or unconfirmed")
         if rule["source"] not in LOCAL_SOURCES and not re.match(r"https?://\S+$", rule["source"]):
-            errors.append("source must be a web address, 'combat log' or 'tooltip'")
+            errors.append("source must be a web address, 'combat log', 'tooltip' or 'player'")
         try:
             datetime.date.fromisoformat(rule["checked"])
         except ValueError:

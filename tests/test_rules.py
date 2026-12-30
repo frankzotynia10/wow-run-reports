@@ -44,7 +44,7 @@ class Rules(unittest.TestCase):
             self.assertIn(says, " ".join(problems))
 
     def test_sources(self):
-        for source, ok in (("combat log", True), ("tooltip", True), ("a friend", False), ("ftp://example.com", False)):
+        for source, ok in (("combat log", True), ("tooltip", True), ("player", True), ("a friend", False), ("ftp://example.com", False)):
             found, problems = rules.parse(GOOD.replace("https://example.com/swipe", source))
             self.assertEqual(len(found) == 2 and not problems, ok, source)
 
