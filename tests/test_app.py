@@ -239,8 +239,7 @@ class Stopping(test_service.Watcher):
             if len(ticks) == 1:
                 service.clear_request(self.data, "stop")    # what watch() does first
             elif self.service.stop_wanted():
-                service.clear_request(self.data, "stop")
-                lock.release()
+                lock.release()    # and it ends without clearing the request
         found = service.stop_watcher(self.data, 5, sleep)
         self.assertTrue(found)
         found.release()
@@ -580,10 +579,11 @@ class Pystray(App):
                 mock.patch.object(update, "newer", return_value=""):
             tray.run(self.app.lock)
         self.assertFalse(self.app.thread.is_alive())
-        self.assertTrue(shown[0]["Watching for finished runs"].default)
+        menu = next(s for s in shown if isinstance(s, dict))
+        self.assertTrue(menu["Watching for finished runs"].default)
         self.assertIn("That did not work. The reason is in the log.", shown)
         self.assertIn(("watcher still busy", False), shown)
-        self.assertTrue([s for s in shown if "99.0.0 did not work" in s])
+        self.assertTrue([s for s in shown if isinstance(s, str) and "99.0.0 did not work" in s])
 
     @unittest.skipUnless(PIL, "Pillow is not installed")
     def test_icons_differ_by_shape_and_keep_the_mark(self):
