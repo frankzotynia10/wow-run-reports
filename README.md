@@ -14,7 +14,7 @@ numbers, has Claude Code write the text, prints the PDF with Microsoft Edge and 
 You need Python 3.11 or newer from python.org, Git, Microsoft Edge, and Claude Code signed in with your account.
 
 1. Turn on the full combat log in the game: Options, Network, Advanced Combat Logging.
-2. Install the Chronicle Companion Forever addon and let it log dungeons. It starts and stops the combat log for
+2. Install the [Chronicle Companion Forever](https://github.com/Emyrk/ChronicleCompanionForever) addon and let it log dungeons. It starts and stops the combat log for
    you. Without an addon, type `/combatlog` when you enter; the log stops when you log out.
 3. In the Discord channel's settings, under Integrations, create a webhook and copy its address.
 4. Clone this repository, open PowerShell in the folder and run:

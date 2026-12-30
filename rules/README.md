@@ -63,7 +63,7 @@ Demoralizing Roar and Demoralizing Shout may not stack.
 | --- | --- | --- |
 | `## id` | yes | Lower case letters, digits and hyphens. Must be unique across all files. Do not rename it later. |
 | `status` | yes | `confirmed` or `unconfirmed`. Unconfirmed rules can only be used as questions. |
-| `source` | yes | An `http` or `https` address. |
+| `source` | yes | An `http` or `https` address, `combat log` for something measured in our own logs, or `tooltip` for something read in the game. |
 | `checked` | yes | The date you last checked it, `YYYY-MM-DD`. |
 | `spells` | no | Spell names as the log writes them, separated by commas. |
 | `value <name>` | no | A number the report may quote, with its unit. Lower case letters, digits and hyphens in the name. Repeat the line for more values. |

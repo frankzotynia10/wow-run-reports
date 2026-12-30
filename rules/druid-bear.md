@@ -1,0 +1,117 @@
+# Bear druid
+
+Costs and durations marked "combat log" were measured in the Dec 26 and Dec 27, 2026 logs.
+Talents can change them. To confirm a rule, check the tooltip, then set status and source.
+
+## bear-demo-stacking
+status: confirmed
+source: combat log
+checked: 2026-12-29
+spells: Demoralizing Roar, Demoralizing Shout
+
+Demoralizing Roar and Demoralizing Shout do not stack. In our logs they were never on the same enemy at once.
+
+## bear-demo-roar
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Demoralizing Roar
+value cost: 10 rage
+
+Demoralizing Roar lowers the attack power of nearby enemies and adds threat.
+
+## bear-bash
+status: confirmed
+source: combat log
+checked: 2026-12-29
+spells: Bash
+value cost: 10 rage
+value stun: 3 seconds
+
+Bash stuns the target. The stun lasts 3 seconds in our logs.
+
+## bear-bash-cooldown
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Bash
+value cooldown: 1 minute
+
+Bash has a 1 minute cooldown, so it cannot answer every cast in a pack.
+
+## bear-feral-charge
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Feral Charge, Feral Charge (Bear)
+value cost: 5 rage
+value cooldown: 15 seconds
+
+Feral Charge closes the distance, holds the target in place and interrupts a cast.
+
+## bear-frenzied-regeneration
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Frenzied Regeneration
+value duration: 10 seconds
+value cooldown: 3 minutes
+
+Frenzied Regeneration turns rage into health over 10 seconds. It heals more with more rage.
+
+## bear-challenging-roar
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Challenging Roar
+value cost: 15 rage
+value duration: 6 seconds
+value cooldown: 10 minutes
+
+Challenging Roar forces nearby enemies to attack the bear for 6 seconds.
+
+## bear-barkskin
+status: unconfirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Barkskin
+value duration: 15 seconds
+value cooldown: 1 minute
+
+Barkskin cuts physical damage for 15 seconds and can be used in bear form. Not seen in our logs, so it may not be learned yet.
+
+## bear-swipe
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Swipe
+value cost: 20 rage
+value targets: 3 enemies
+
+Swipe hits 3 nearby enemies and is the first choice on packs.
+
+## bear-single-target
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Lacerate, Primal Bite, Maul
+value stacks: 5 stacks
+
+On a single target, stack Lacerate to 5, use Primal Bite whenever it is ready, and put spare rage into Maul.
+
+## bear-faerie-fire
+status: confirmed
+source: https://wowforeverguides.com/classes/druid/feral-tank
+checked: 2026-12-29
+spells: Faerie Fire
+value duration: 40 seconds
+
+Faerie Fire costs no rage, lowers armor and adds threat.
+
+## bear-cleave-facing
+status: unconfirmed
+source: combat log
+checked: 2026-12-29
+spells: Cleave
+
+Enemy Cleave may only reach players near the front of the enemy, so facing packs away from the group may avoid it.
