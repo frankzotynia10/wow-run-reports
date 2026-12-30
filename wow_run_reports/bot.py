@@ -499,6 +499,10 @@ class Bot:
             pass
         return self.connected
 
+    def stuck(self):
+        """Is it offline until someone changes something?"""
+        return self.status["state"] == "problem"
+
     def post_report(self, text, file, nonce):
         """Returns {"id", "channel"}. Raises NotSent or Unsure."""
         return self.link.send_report(text, file, nonce)

@@ -2,10 +2,11 @@
 import json
 import os
 import unittest
+from datetime import timedelta
 from unittest import mock
 
-from wow_run_reports import api, bot, config, desktop, details, discord, logs, service, settings, tray, writer
-from tests import test_service
+from wow_run_reports import api, bot, config, desktop, details, discord, logs, process, service, settings, tray, writer
+from tests import fixture, test_service
 from tests.fixture import EPOCH, dungeon
 from tests.test_app import FakeService, Home, only_own_tests
 from tests.test_bot import KEY, TOKEN
@@ -18,8 +19,10 @@ FIRST = "Test Cavern run review, Jan 5: 1 boss killed, 2 wipes."
 class FakeBot:
     def __init__(self):
         self.up, self.posts, self.fail, self.found, self.looked, self.answers, self.said = True, [], [], None, 0, [], []
+        self.broken = False
 
     def ready(self): return self.up
+    def stuck(self): return self.broken
 
     def post_report(self, text, file, nonce):
         self.posts.append((text, os.path.basename(file), nonce))
@@ -91,6 +94,49 @@ class Posting(test_service.Watcher):
         self.unsure()
         self.at(2800)
         self.assertEqual((len(self.posts), len(self.bot.posts), self.bot.looked), (1, 1, 1))
+
+    def later(self, seconds):
+        """The watcher at work for so long. Returns when it posted something, or None."""
+        start = int(self.clock - EPOCH)
+        for t in range(start, start + seconds, 15):
+            self.at(t)
+            if self.posts:
+                return t - start
+
+    def test_the_bot_never_comes_back(self):
+        """Then the webhook posts it in the end. It may be there twice, which is better than not at all."""
+        self.unsure()
+        self.start()
+        self.bot.up = False
+        with self.assertLogs("wrr", "WARNING") as log:
+            waited = self.later(3 * 3600)
+        self.assertTrue(30 * 60 <= waited <= 65 * 60, waited)
+        self.assertIn("may be there twice", str(log.output))
+        self.assertIn("I can't tell if the review was already posted", self.toasts[0])
+        self.assertEqual((self.later(86400), len(self.posts), self.service.state["queue"]), (0, 1, []))
+
+    def test_the_bot_can_not_look(self):
+        self.unsure()
+        self.bot.found = bot.NotSent("Discord refused it (error 403)")
+        self.assertTrue(30 * 60 <= self.later(3 * 3600) <= 65 * 60)
+        self.assertEqual((len(self.posts), len(self.bot.posts), self.service.state["queue"]), (1, 1, []))
+
+    def test_the_computer_was_off_after_an_unsure_post(self):
+        """The bot gets time to connect, however long ago it was."""
+        self.unsure()
+        self.start()
+        self.bot.up = False
+        self.at(90000)
+        self.assertEqual(self.posts, [])
+        self.bot.up, self.bot.found = True, {"id": 5001, "channel": 100}
+        self.at(91000)
+        self.assertEqual((self.posts, self.service.state["queue"]), ([], []))
+
+    def test_the_bot_needs_someone_to_fix_it(self):
+        self.unsure()
+        self.bot.up, self.bot.broken = False, True    # say its token was reset
+        self.at(2800)
+        self.assertEqual((len(self.posts), len(self.bot.posts), self.service.state["queue"]), (1, 1, []))
 
     def test_a_crash_right_after_posting(self):
         self.bot.fail = [KeyboardInterrupt()]
@@ -230,6 +276,107 @@ class AskedInDiscord(Posting):
         self.assertEqual((len(self.bot.posts), len(self.code)), (1, 1))    # written with the login, for the app itself
         self.assertEqual(self.service.state["queue"], [])    # and with that, the other one has no use anymore
         self.assertEqual(os.listdir(os.path.join(self.data, "work")), [])
+
+    def second_run(self):
+        """Another run, 10,000 seconds later."""
+        with mock.patch.object(fixture, "BASE", fixture.BASE + timedelta(seconds=10000)):
+            dungeon().save(self.dir, "010530_224640")
+
+    def writing(self, *happens):
+        """What happens while a review from Discord is being written, one for each time. Written means that nothing cut it short."""
+        real, happens, self.order = api.ask, list(happens), []
+
+        def ask(parts, key, name, schema, system, seconds, usage, cancelled=lambda: False):
+            what = happens.pop(0) if happens else None
+            if what:
+                what()
+            for _ in range(5):
+                if process.interrupted() or cancelled():
+                    self.order.append("cut")
+                    raise process.Interrupted
+            self.order.append("discord")
+            return real(parts, key, name, schema, system, seconds, usage)
+        self.patch_(writer.api, "ask", ask)
+        code = writer.ask_claude
+        self.patch_(writer, "ask_claude", lambda *a: self.order.append("app") or code(*a))
+
+    def patch_(self, target, name, value):
+        p = mock.patch.object(target, name, value)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_run_that_ends_while_a_review_is_being_written(self):
+        self.at(2700)
+
+        def it_ends():
+            self.second_run()
+            self.clock = EPOCH + 12700
+        self.writing(it_ends)
+        self.review(2800)
+        self.assertEqual(self.order, ["cut", "app", "discord"])
+        self.assertEqual((len(self.bot.posts), self.posts, self.toasts), (3, [], []))    # each of them once
+        self.assertEqual((self.service.state["queue"], len(self.service.state["reviewed"])), ([], 2))
+        self.assertIsNone(self.service.gate.current)
+        self.at(13000)
+        self.assertEqual(len(self.bot.posts), 3)
+
+    def test_being_cut_short_is_no_failure(self):
+        self.at(2700)
+        tries = []
+
+        def it_ends():
+            self.second_run()
+            self.clock = EPOCH + 12700
+        self.writing(it_ends, lambda: tries.append(next((q["tries"], q["told"]) for q in self.service.state["queue"])))
+        self.review(2800)
+        self.assertEqual(tries, [(0, False)])
+
+    def test_a_report_that_fails_does_not_cut_it_short_forever(self):
+        self.at(2700)
+        self.login, self.service.config["claude_api_key"] = "signedout", KEY
+
+        def it_ends():
+            self.second_run()
+            self.clock = EPOCH + 12700
+        self.writing(it_ends)
+        with mock.patch.object(self.service, "make_pdf", side_effect=self.second_fails):
+            self.review(2800)
+        self.assertEqual(self.order.count("cut"), 1)
+        self.assertEqual([q["by"] for q in self.service.state["queue"]], ["app"])    # waits for its next try
+        self.assertEqual(len(self.bot.posts), 2)
+
+    def second_fails(self, html, pdf, browser):
+        if "discord" not in pdf:
+            raise writer.WriterError("no")
+        self.make_pdf(html, pdf, browser)
+
+    def test_the_owner_goes_first_as_well(self):
+        self.at(2700)
+        self.writing(lambda: service.make_request(self.data, "run-now"))
+        self.review(2800)
+        self.assertEqual((self.order, len(self.bot.posts)), (["cut", "app"], 2))    # the same run, so once is enough
+        self.assertFalse(os.path.exists(service.request_file(self.data, "run-now")))
+
+    def test_a_stop_while_a_review_is_being_written(self):
+        self.at(2700)
+        service.make_request(self.data, "run-now-discord")
+        self.writing(self.service.stopping.set)
+        self.service.watch()
+        self.assertEqual((self.order, [q["by"] for q in self.service.state["queue"]]), (["cut"], ["discord"]))
+        self.start()
+        self.at(2900)
+        self.assertEqual(len(self.bot.posts), 2)
+
+    def test_a_pause_does_not_cut_it_short(self):
+        self.at(2700)
+
+        def it_ends():
+            self.second_run()
+            self.clock = EPOCH + 12700
+            service.set_paused(self.data, True)
+        self.writing(it_ends)
+        self.review(2800)
+        self.assertEqual((self.order, len(self.bot.posts)), (["discord"], 2))
 
     def test_a_review_that_is_coming_anyway(self):
         self.login = self.trouble = "limit"

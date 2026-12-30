@@ -1,4 +1,5 @@
 """The watcher: finds finished runs, keeps the queue, makes and posts reports, handles failures."""
+import functools
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ log = logging.getLogger("wrr")
 RETRY = (60, 300, 900)                 # waits before the group is told
 RETRY_LATER = (3600, 7200, 14400, 28800, 86400)
 POLL = 15                              # seconds between looks at the log folder
+LOOKS, LOOKING = 4, 2700               # tries and seconds to find a report that the bot may have posted, before the webhook posts it
 DAY = 86400
 LOGIN_AGAIN = {"missing": "To use your Claude login again, reinstall Claude Code.",
                "signedout": "To use your Claude login again, open a terminal and run: claude auth login",
@@ -22,6 +24,10 @@ LOGIN_AGAIN = {"missing": "To use your Claude login again, reinstall Claude Code
 
 class LogGone(Exception):
     """The combat log of a run was deleted before its facts were worked out."""
+
+
+class CutShort(Exception):
+    """A review asked for in Discord makes way for the report of a run."""
 
 
 class Gate:
@@ -67,6 +73,7 @@ class Service:
         self.store = details.Store(self.dir)
         self.outside, self.stale = config["outside_minutes"] * 60, config["stale_minutes"] * 60
         self.scans = {}
+        self.next_look = 0                   # when to look for finished runs again
         self.folder_missing = False
         self.state_file = os.path.join(self.dir, "state.json")
         self.state = self._load_state()
@@ -216,16 +223,44 @@ class Service:
     def _work(self, entry): return os.path.join(self.dir, "work", work_name(entry))
 
     def work_queue(self):
+        while self._work_through():    # a review from Discord made way for a report
+            pass
+
+    def _work_through(self):
+        """Returns True if it has to start over with what is in the queue now."""
         for entry in sorted(self.state["queue"], key=from_discord):    # those wait for all the others
             if entry not in self.state["queue"]:    # the review of the app made it unnecessary
                 continue
             if self.stop_wanted():
-                return
+                return False
             if entry["next_try"] <= self.now() and not is_paused(self.dir) and self.gate.enter(entry):
                 try:
                     self._try(entry)
+                except CutShort:    # nothing of this counts as a try, and what was worked out about the run is kept
+                    log.info("run %s: the review asked for in Discord waits, a report goes first", entry["id"])
+                    return True
                 finally:
                     self.gate.leave()
+        return False
+
+    def _report_waits(self):
+        """Asked all the time while a review from Discord is being written: is there a report to make now?
+
+        Looks for finished runs like the loop does, which stands still meanwhile. A report that failed is only due again after
+        a while, so it can't cut the same review short over and over.
+        """
+        if is_paused(self.dir):
+            return False
+        try:
+            by_hand = clear_request(self.dir, "run-now")
+            if by_hand:
+                self.request_latest()
+            if by_hand or self.now() >= self.next_look:
+                self.next_look = self.now() + POLL
+                self.check_logs()
+        except Exception as e:    # the loop runs into the same and says so
+            log.warning("could not look for finished runs: %s", describe(e))
+        return any(not from_discord(q) and q["next_try"] <= self.now() for q in self.state["queue"])
 
     def stop_wanted(self):
         return self.stopping.is_set() or os.path.exists(request_file(self.dir, "stop"))
@@ -242,15 +277,22 @@ class Service:
             self._failed(entry, str(e))
         except LogGone:
             self._drop(entry)
+        except CutShort:
+            raise
         except Exception as e:
             log.error("run %s: unexpected error: %s", entry["id"], describe(e))
             self._failed(entry, "something went wrong, see the app's log")
 
     def _make(self, entry):
         claude = self.ask or writer.Claude("discord" if from_discord(entry) else "app")
+        ask = functools.partial(claude, cancelled=self._report_waits) if from_discord(entry) else claude
         try:
             make_report(logs.Run.from_dict(entry["visits"]), self._work(entry), history.path(self.dir, entry["visits"][0]["instance"]),
-                        self.config, claude, self.make_pdf, self.rules_folder)
+                        self.config, ask, self.make_pdf, self.rules_folder)
+        except process.Interrupted:
+            if not from_discord(entry) or self.stop_wanted():
+                raise
+            raise CutShort from None
         finally:
             if not self.ask:
                 self._account(entry, claude)
@@ -295,22 +337,31 @@ class Service:
         """Through the bot if it is connected, or else the webhook. Returns the ids of the message, or None.
 
         When the answer of Discord to the bot got lost, the review may be there or not. It then stays in the queue like after
-        a webhook that could not be reached, but unlike there it is looked up in the channel before it is posted again.
+        a webhook that could not be reached, but unlike there it is looked up in the channel before it is posted again. If the
+        bot can't do that for too long, the webhook posts it anyway: twice is better than never.
         """
-        lost = entry.get("bot_post")    # {"at", "nonce"} of a post by the bot that was never confirmed
+        lost = entry.get("bot_post")    # {"at", "nonce"} of a post by the bot that was never confirmed, and "looks" for it that failed
         ready = self.bot and self.bot.ready()
         if lost and self.bot:
             from .bot import NotSent, Unsure
+            found, trouble = None, ""
             if not ready:
-                raise discord.DiscordError("the bot has to reconnect to check whether the review was already posted", unreachable=True)
-            try:
-                found = self.bot.find_report(file, lost["at"])
-            except (NotSent, Unsure) as e:
-                raise discord.DiscordError(f"the bot couldn't check whether the review was already posted ({e})", unreachable=True) from None
+                trouble = "the bot is offline, so I can't tell if the review was already posted"
+            else:
+                try:
+                    found = self.bot.find_report(file, lost["at"])
+                except (NotSent, Unsure) as e:
+                    trouble = f"the bot couldn't check if the review was already posted ({e})"
             if found:
                 log.info("run %s: the review was there already", entry["id"])
                 return found
-            log.info("run %s: the review did not arrive, using the webhook", entry["id"])
+            if trouble:
+                lost["looks"] = lost.get("looks", 0) + 1    # saved by _failed()
+                if not self.bot.stuck() and (lost["looks"] <= LOOKS or self.now() - lost["at"] < LOOKING):
+                    raise discord.DiscordError(trouble, unreachable=True)
+                log.warning("run %s: %s; using the webhook, so it may be there twice", entry["id"], trouble)
+            else:
+                log.info("run %s: the review did not arrive, using the webhook", entry["id"])
         elif ready:
             from .bot import NotSent, Unsure
             nonce = os.urandom(12).hex()
@@ -407,7 +458,7 @@ class Service:
             clear_request(self.dir, "stop")
 
     def _watch(self, restart):
-        next_look = 0
+        self.next_look = 0
         code = seen = code_stamp()
         log.info("watching for finished runs")
         while True:
@@ -421,7 +472,7 @@ class Service:
                 self.save()
                 return True
             by_hand, from_bot = clear_request(self.dir, "run-now"), clear_request(self.dir, "run-now-discord")
-            if by_hand or from_bot or self.now() >= next_look:
+            if by_hand or from_bot or self.now() >= self.next_look:
                 try:
                     if by_hand:
                         self.request_latest()
@@ -433,7 +484,7 @@ class Service:
                 except Exception as e:    # a full disk or a locked file must not end the watcher
                     self.trouble = describe(e)
                     log.error("unexpected error: %s", self.trouble)
-                next_look = self.now() + POLL
+                self.next_look = self.now() + POLL
                 # Seen twice and a minute old, so an update that is still being written is left to finish.
                 before, seen = seen, code_stamp()
                 if code is None:
