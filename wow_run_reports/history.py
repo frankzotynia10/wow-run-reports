@@ -29,6 +29,11 @@ def write_json(file, data):
     os.replace(tmp, file)
 
 
+def read_json(file):
+    with open(file, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load(file, run_id=None):
     """The previous run, or None.
 

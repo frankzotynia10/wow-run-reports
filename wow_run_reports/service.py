@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 from . import discord, facts, history, logs, process, render, rules, writer
@@ -20,10 +21,36 @@ class LogGone(Exception):
     """The combat log of a run was deleted before its facts were worked out."""
 
 
+class Gate:
+    """Lets another thread keep new reports from starting, without a gap in which one could slip through."""
+
+    def __init__(self):
+        self._lock, self._held = threading.Lock(), False
+        self.current = None    # the queue entry that is being worked on
+
+    def enter(self, entry):
+        with self._lock:
+            if self._held:
+                return False
+            self.current = entry
+            return True
+
+    def leave(self):
+        self.current = None
+
+    def hold(self, on):
+        """After hold(True), once current is None it stays None."""
+        with self._lock:
+            self._held = on
+
+
 class Service:
     def __init__(self, config, now=time.time, post=discord.post, ask=writer.ask_claude, make_pdf=render.pdf, toast=None,
-                 rules_folder=rules.FOLDER, sleep=time.sleep):
+                 rules_folder=None, sleep=time.sleep, gate=None):
         self.sleep = sleep
+        self.gate = gate or Gate()
+        self.stopping = threading.Event()    # for a thread in this process; other processes use stop.request
+        self.trouble = ""                    # what went wrong in the last look, or ""
         self.config, self.now, self.post, self.ask = config, now, post, ask
         self.make_pdf, self.toast, self.rules_folder = make_pdf, toast or show_toast, rules_folder
         self.dir = config["data_dir"]
@@ -36,6 +63,7 @@ class Service:
 
     # state: since = everything that ended before this has been handled
     #        reviewed = run id -> boss pulls in it when its review was posted
+    #        last = what happened to the latest report, for the tray menu
 
     def _read_state(self):
         for wait in (1, 5, 15, 30, None):
@@ -70,6 +98,9 @@ class Service:
         return self.state
 
     def save(self): history.write_json(self.state_file, self.state)
+
+    def _note(self, what, entry):
+        self.state["last"] = {"what": what, "name": entry["name"], "at": self.now()}
 
     def _sweep(self):
         """Work folders that could not be deleted earlier, because a program still had a file in them open."""
@@ -133,6 +164,7 @@ class Service:
         shutil.rmtree(self._work(run.id), ignore_errors=True)
         self.state["queue"].append({"id": run.id, "name": run.name, "encounters": run.encounters, "visits": run.to_dict(),
                                     "tries": 0, "next_try": 0, "told": False, "posted": False})
+        self._note("queued", self.state["queue"][-1])
         log.info("queued run %s (%s)", run.id, run.name)
 
     def request_latest(self):
@@ -144,6 +176,8 @@ class Service:
             return False
         self.enqueue(run, by_hand=True)
         self.save()
+        if is_paused(self.dir):
+            self.toast("Reports are paused. The run is saved, and its review is made when you resume.")
         return True
 
     # making and posting reports
@@ -152,8 +186,16 @@ class Service:
 
     def work_queue(self):
         for entry in list(self.state["queue"]):
-            if entry["next_try"] <= self.now():
-                self._try(entry)
+            if self.stop_wanted():
+                return
+            if entry["next_try"] <= self.now() and not is_paused(self.dir) and self.gate.enter(entry):
+                try:
+                    self._try(entry)
+                finally:
+                    self.gate.leave()
+
+    def stop_wanted(self):
+        return self.stopping.is_set() or os.path.exists(request_file(self.dir, "stop"))
 
     def _try(self, entry):
         try:
@@ -181,6 +223,7 @@ class Service:
                 data = json.load(f)
             self.post(self.config["discord_webhook_url"], message(data), os.path.join(work, pdf_name(data)))
             entry["posted"] = True
+            self._note("posted", entry)
             self.state["reviewed"][entry["id"]] = entry["encounters"]
             self.state["reviewed"] = dict(list(self.state["reviewed"].items())[-20:])
             self.save()    # from here on a restart must not post it again
@@ -198,6 +241,7 @@ class Service:
         delay = RETRY[n - 1] if n <= len(RETRY) else 900 if discord_down else \
             RETRY_LATER[min(n - len(RETRY) - 1, len(RETRY_LATER) - 1)]
         entry["next_try"] = self.now() + max(delay, wait)
+        self._note("failed", entry)
         log.warning("run %s, try %d failed: %s", entry["id"], n, reason)
         if n > len(RETRY) and not entry["told"]:
             text = f"The run review for {plain(entry['name'])} is late: {reason}. It is saved and I will keep trying."
@@ -217,6 +261,7 @@ class Service:
         log.error("run %s: its combat log is gone; dropped", entry["id"])
         text = f"There will be no review of {plain(entry['name'])}: its combat log was deleted before the review was made."
         self.state["queue"].remove(entry)
+        self._note("failed", entry)
         self.save()
         shutil.rmtree(self._work(entry["id"]), ignore_errors=True)
         try:
@@ -228,14 +273,35 @@ class Service:
     # the loop
 
     def watch(self, restart=None):
+        """Runs until it is told to stop. Returns True if it should go on with new settings.
+
+        A stop also ends a report that is being written. It stays in the queue, and what was done of it is kept.
+        """
+        clear_request(self.dir, "stop")
+        clear_request(self.dir, "reload")
+        process.interrupted = self.stop_wanted
+        try:
+            return self._watch(restart)
+        except process.Interrupted:
+            log.info("stopped; the report that was being written is made at the next start")
+        finally:
+            process.interrupted = lambda: False
+            clear_request(self.dir, "stop")
+
+    def _watch(self, restart):
         next_look = 0
         code = seen = code_stamp()
-        clear_request(self.dir, "stop")
         log.info("watching for finished runs")
         while True:
-            if clear_request(self.dir, "stop"):
+            if self.stop_wanted():
                 log.info("stopped")
-                return
+                return False
+            if clear_request(self.dir, "reload"):
+                log.info("reading the settings again")
+                for entry in self.state["queue"]:    # the new settings may be what it needed
+                    entry["next_try"] = 0
+                self.save()
+                return True
             by_hand = clear_request(self.dir, "run-now")
             if by_hand or self.now() >= next_look:
                 try:
@@ -243,8 +309,10 @@ class Service:
                         self.request_latest()
                     self.check_logs()
                     self.work_queue()
+                    self.trouble = ""
                 except Exception as e:    # a full disk or a locked file must not end the watcher
-                    log.error("unexpected error: %s", describe(e))
+                    self.trouble = describe(e)
+                    log.error("unexpected error: %s", self.trouble)
                 next_look = self.now() + POLL
                 # Seen twice and a minute old, so an update that is still being written is left to finish.
                 before, seen = seen, code_stamp()
@@ -253,11 +321,11 @@ class Service:
                 if restart and seen and seen == before != code and self.now() - seen > 60:
                     log.info("the program was updated; restarting")
                     restart()
-                    return
+                    return False
             self.sleep(1)
 
 
-def make_report(run, work, previous_file, config, ask=writer.ask_claude, make_pdf=render.pdf, rules_folder=rules.FOLDER):
+def make_report(run, work, previous_file, config, ask=writer.ask_claude, make_pdf=render.pdf, rules_folder=None):
     """Fills the work folder. Steps that finished in an earlier try are not repeated."""
     os.makedirs(work, exist_ok=True)
     file = lambda name: os.path.join(work, name)
@@ -318,7 +386,7 @@ def describe(error):
 
 
 def code_stamp():
-    """When the program last changed, or None if a file disappears while looking, as during git pull."""
+    """When the source code last changed, or None: for the installed app, and if a file disappears during a git pull."""
     folder = os.path.dirname(os.path.abspath(__file__))
     try:
         return max(os.stat(os.path.join(folder, n)).st_mtime for n in os.listdir(folder) if n.endswith(".py"))
@@ -328,18 +396,57 @@ def code_stamp():
 
 # Small request files let another process talk to the watcher.
 
+def request_file(folder, name): return os.path.join(folder, name + ".request")
+
+
 def make_request(folder, name):
     os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, name + ".request"), "w"):
+    with open(request_file(folder, name), "w"):
         pass
 
 
 def clear_request(folder, name):
     try:
-        os.remove(os.path.join(folder, name + ".request"))
+        os.remove(request_file(folder, name))
         return True
     except OSError:
         return False
+
+
+# Paused is a file as well, so it lasts over a restart. Finished runs still go in the queue.
+
+def is_paused(folder): return os.path.exists(os.path.join(folder, "paused"))
+
+
+def set_paused(folder, on):
+    file = os.path.join(folder, "paused")
+    if on:
+        os.makedirs(folder, exist_ok=True)
+        with open(file, "w"):
+            pass
+    elif os.path.exists(file):
+        os.remove(file)
+
+
+def stop_watcher(folder, timeout, sleep=time.sleep):
+    """Asks the watcher that uses this data folder to stop, and waits for it.
+
+    Returns its lock, held, so nothing else can start in the meantime, or None if it did not stop in time.
+    """
+    lock = Lock(folder)
+    if lock.take():
+        return lock
+    for _ in range(int(timeout)):
+        try:
+            make_request(folder, "stop")    # every time, because a watcher that is just starting clears old requests
+        except OSError:    # it is being deleted at this moment
+            pass
+        sleep(1)
+        if lock.take():
+            clear_request(folder, "stop")    # it may have ended without looking
+            return lock
+    clear_request(folder, "stop")
+    return None
 
 
 class Lock:

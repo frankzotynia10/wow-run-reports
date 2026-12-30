@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from . import config, discord, logs, process, render, rules, service, writer
+from . import __version__, config, desktop, discord, install, logs, process, render, rules, service, writer
 
 log = logging.getLogger("wrr")
 MADE = re.compile(r"^(?:facts|record|report)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
@@ -52,19 +52,63 @@ def watch(settings):
 
     def restart():
         lock.release()
-        subprocess.Popen([sys.executable, os.path.join(config.ROOT, "wrr.py"), "watch"], cwd=config.ROOT,
-                         creationflags=process.NO_WINDOW)
+        desktop.launch("watch")
 
     try:
-        service.Service(settings).watch(restart)
+        while service.Service(settings).watch(restart):
+            settings = {**config.load(), "data_dir": settings["data_dir"]}
     except KeyboardInterrupt:
         pass
+    except config.ConfigError as e:
+        log.error("settings: %s", e)
+        service.show_toast(f"The watcher stopped: {e}")
+        return 1
     except OSError as e:    # without a console nobody would notice
         log.error("the watcher cannot work with its data folder: %s", service.describe(e))
-        service.show_toast("The watcher stopped: its data folder cannot be read or written. Run doctor, then install.ps1.")
+        service.show_toast("The watcher stopped: its data folder cannot be read or written. Run doctor to find out more.")
         return 1
     finally:
         lock.release()
+    return 0
+
+
+def tray():
+    """The app with the icon. It starts even when the settings are wrong, because it is also the way to fix them."""
+    folder = config.data_dir()
+    lock = service.Lock(folder)
+    if not lock.take():
+        say("Already running.")
+        service.show_toast("WoW run reports is already running. Look for its icon near the clock.")
+        return 0
+    start_log(folder)
+    log.info("version %s", __version__)
+    try:
+        from . import tray
+        rules.prepare_own()
+        tray.run(lock)
+    except ImportError as e:
+        log.error("%s is missing. Run: python -m pip install -r requirements.txt", e.name)
+        return 1
+    except Exception as e:
+        log.error("the tray icon stopped: %s", service.describe(e))
+        service.show_toast("WoW run reports stopped because of an unexpected error. Start it again from the Start menu.")
+        return 1
+    # The lock is not released here: Windows does that when the process is gone, and the installer waits for that.
+    return 0
+
+
+def stop(wait):
+    folder = config.data_dir()
+    if not wait:
+        service.make_request(folder, "stop")
+        return 0
+    if not os.path.exists(os.path.join(folder, "watcher.lock")):    # never ran
+        return 0
+    lock = service.stop_watcher(folder, wait)
+    if not lock:
+        say("The watcher did not stop in time.")
+        return 3    # the installer tells it apart from a program that is broken
+    lock.release()
     return 0
 
 
@@ -77,13 +121,22 @@ def run_now(settings, args):
         service.make_request(settings["data_dir"], "run-now")
         say("Asked the watcher to review the latest run. It shows up in Discord in a few minutes.")
         return 0
+    if config.FROZEN:    # let the app do it, so there is an icon that shows how it goes
+        lock.release()
+        service.make_request(settings["data_dir"], "run-now")
+        desktop.launch("tray")
+        say("Started WoW run reports to review the latest run. It shows up in Discord in a few minutes.")
+        return 0
     try:
         s = service.Service(settings)
         if not s.request_latest():
             return 1
         s.work_queue()
         left = s.state["queue"]
-        say("The run is still in the queue; see data/wrr.log." if left else "Posted.")
+        if left and service.is_paused(settings["data_dir"]):
+            say("Reports are paused. The run is in the queue.")
+        else:
+            say("The run is still in the queue; see data/wrr.log." if left else "Posted.")
         return 1 if left else 0
     finally:
         lock.release()
@@ -105,14 +158,14 @@ def trial(settings, args):
     if not found:
         say("No dungeon run was found.")
         return 1
-    out = os.path.abspath(args.out or os.path.join(config.ROOT, "out"))
+    out = os.path.abspath(args.out or os.path.join(config.HOME, "out"))
     os.makedirs(out, exist_ok=True)
     for name in os.listdir(out):
         if MADE.search(name):
             os.remove(os.path.join(out, name))
     try:
         say(service.make_report(found[-1], out, args.previous or "", settings,
-                                rules_folder=args.rules or rules.FOLDER))
+                                rules_folder=args.rules))
     except (writer.WriterError, render.RenderError) as e:
         say(f"Failed: {e}. What was made so far is in {out}")
         return 1
@@ -128,57 +181,77 @@ def check_rules():
         say(f"PROBLEM {p}")
     if not files:
         say("There are no rules files.")
+    if config.FROZEN:
+        say(f"Your own rules folder: {rules.OWN}")
     return 1 if problems else 0
 
 
-def doctor(settings, test_post):
-    bad = 0
-
-    def check(ok, good, wrong):
-        nonlocal bad
-        bad += not ok
-        say(f"{'ok     ' if ok else 'PROBLEM'} {good if ok else wrong}")
-
-    check(True, f"Python {sys.version.split()[0]}", "")
+def checks(settings):
+    """Yields (True, False or None for a remark, text)."""
     path = writer.find_claude(settings["claude_path"])
-    check(path, "Claude Code found", "Claude Code was not found. Install it, or set claude_path in config.json.")
+    yield (True, "Claude Code found") if path else \
+        (False, "Claude Code was not found. Install it from https://claude.com/claude-code and sign in.")
     if path:
         start, json_safe = writer.command(path)
         try:
             status = json.loads(process.run(start + ["auth", "status"], 60)[1].decode("utf-8", "replace"))
         except (OSError, ValueError, subprocess.SubprocessError):
             status = {}
+        if not isinstance(status, dict):
+            status = {}
         until = f", sign-in good until {str(status['loginExpiresAt'])[:10]}" if status.get("loginExpiresAt") else ""
-        check(status.get("loggedIn"), "Claude Code is signed in" + until, "Claude Code is not signed in. Run: claude auth login")
+        yield (True, "Claude Code is signed in" + until) if status.get("loggedIn") else \
+            (False, "Claude Code is not signed in. Open a terminal and run: claude auth login")
         if not json_safe:
-            say("note    claude.cmd is in use. The native installer (claude.exe) is more reliable.")
-    check(render.find_browser(settings["browser_path"]), "Browser for the PDF found",
-          "Microsoft Edge was not found. Set browser_path in config.json.")
+            yield None, "claude.cmd is in use. The native installer (claude.exe) is more reliable."
+    yield (True, "Browser for the PDF found") if render.find_browser(settings["browser_path"]) else \
+        (False, "Microsoft Edge was not found. Install it, or set browser_path in config.json.")
     try:
-        n = len(logs.log_files(settings["log_dir"]))
-        check(True, f"Log folder found, {n} combat logs in it", "")
+        yield True, f"Log folder found, {len(logs.log_files(settings['log_dir']))} combat logs in it"
     except OSError:
-        check(False, "", "The log folder in config.json cannot be opened.")
-    check(settings["discord_webhook_url"], "Discord webhook is set", "discord_webhook_url in config.json is empty.")
+        yield False, "The log folder cannot be opened. Check it in Settings."
+    yield (True, "Discord webhook is set") if settings["discord_webhook_url"] else \
+        (False, "There is no Discord webhook yet. Fill it in under Settings.")
     problems = rules.load()[1]
-    check(not problems, "Rules files read without problems", f"{len(problems)} problems in the rules files. Run: check-rules")
+    yield (False, f"{len(problems)} problems in the rules files. Run: check-rules") if problems else \
+        (True, "Rules files read without problems")
+
+
+def line(ok, text): return f"{'note   ' if ok is None else 'ok     ' if ok else 'PROBLEM'} {text}"
+
+
+def doctor(settings, test_post):
+    found = [(True, f"WoW run reports {__version__}, Python {sys.version.split()[0]}"), *checks(settings)]
     lock = service.Lock(settings["data_dir"])
     running = not lock.take()
     lock.release()
-    say(f"note    The watcher is {'running' if running else 'not running'}.")
+    found.append((None, f"The watcher is {'running' if running else 'not running'}."))
     if test_post and settings["discord_webhook_url"]:
         try:
             discord.post(settings["discord_webhook_url"], "Test message from the run review watcher.")
-            check(True, "Test message posted", "")
+            found.append((True, "Test message posted"))
         except discord.DiscordError as e:
-            check(False, "", str(e))
-    return 1 if bad else 0
+            found.append((False, str(e)))
+    for ok, text in found:
+        say(line(ok, text))
+    return 1 if any(ok is False for ok, _ in found) else 0
+
+
+def set_up(answers_file, result_file):
+    return install.run(answers_file, result_file, lambda: [line(*c) for c in checks(config.load())])
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="wrr.py", description="Dungeon run reviews from World of Warcraft combat logs.")
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("watch", help="wait for finished runs and post their reviews (what the startup shortcut runs)")
+    desktop.prepare()
+    if argv is None:
+        argv = sys.argv[1:]
+        if not argv and config.FROZEN and os.path.basename(sys.executable).lower() == desktop.APP.lower():    # a double click
+            argv = ["tray"]
+    parser = argparse.ArgumentParser(prog="wrr", description="Dungeon run reviews from World of Warcraft combat logs.")
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="command")
+    sub.add_parser("tray", help="wait for finished runs and post their reviews, with an icon near the clock")
+    sub.add_parser("watch", help="the same without an icon")
     now = sub.add_parser("run-now", help="review the latest run right away")
     now.add_argument("--no-post", action="store_true", help="only make the files, post nothing, change no state")
     now.add_argument("--log", nargs="+", metavar="FILE", help="use these combat logs instead of the log folder")
@@ -188,10 +261,27 @@ def main(argv=None):
     doc = sub.add_parser("doctor", help="check that everything is in place")
     doc.add_argument("--test-post", action="store_true", help="also post a test message to Discord")
     sub.add_parser("check-rules", help="look for mistakes in the rules files")
-    sub.add_parser("stop", help="stop the watcher")
+    window = sub.add_parser("settings", help="open the settings window")
+    window.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
+    window.add_argument("--tell", default="", help=argparse.SUPPRESS)
+    end = sub.add_parser("stop", help="stop the watcher")
+    end.add_argument("--wait", type=int, metavar="SECONDS", default=0, help="wait until it has stopped, at most this long")
+    setup = sub.add_parser("setup")    # for the installer, see install.py
+    setup.add_argument("answers")
+    setup.add_argument("result")
     args = parser.parse_args(argv)
     if args.command == "check-rules":
         return check_rules()
+    if args.command == "tray":
+        return tray()
+    if args.command == "stop":
+        return stop(args.wait)
+    if args.command == "settings":
+        from . import settings
+        settings.window(args.smoke, args.tell)
+        return 0
+    if args.command == "setup":
+        return set_up(args.answers, args.result)
     try:
         settings = config.load()
     except config.ConfigError as e:
@@ -199,9 +289,6 @@ def main(argv=None):
         if not sys.stdout:    # started by a shortcut: nobody sees the line above
             service.show_toast(f"config.json has a problem: {e}")
         return 1
-    if args.command == "stop":
-        service.make_request(settings["data_dir"], "stop")
-        return 0
     if args.command == "doctor":
         return doctor(settings, args.test_post)
     if args.command == "run-now" and args.no_post:

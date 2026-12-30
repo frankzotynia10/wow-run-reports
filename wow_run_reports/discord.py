@@ -5,6 +5,8 @@ import time
 import urllib.error
 import urllib.request
 
+from . import __version__
+
 MAX_WAIT = 60    # longest rate limit to sit out here; longer ones go back to the queue
 
 
@@ -40,7 +42,7 @@ def _retry_after(error):
 
 def post(url, text, file_path=None, opener=urllib.request.urlopen, sleep=time.sleep):
     if not url:
-        raise DiscordError("no Discord webhook is set in config.json", unreachable=True)
+        raise DiscordError("no Discord webhook is set", unreachable=True)
     payload = {"content": text[:1900], "allowed_mentions": {"parse": []}}
     if file_path:
         body, kind = _multipart(payload, file_path)
@@ -51,7 +53,7 @@ def post(url, text, file_path=None, opener=urllib.request.urlopen, sleep=time.sl
         failure = None
         try:
             request = urllib.request.Request(url + ("&" if "?" in url else "?") + "wait=true", data=body, method="POST",
-                                             headers={"Content-Type": kind, "User-Agent": "DiscordBot (wow-run-reports, 1.0)"})
+                                             headers={"Content-Type": kind, "User-Agent": f"DiscordBot (wow-run-reports, {__version__})"})
             with opener(request, timeout=60) as response:
                 response.read()
             return

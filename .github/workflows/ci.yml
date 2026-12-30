@@ -1,0 +1,71 @@
+# Tests every change, and builds the installer and really uses it on a Windows machine.
+# release.yml runs this as well, so what gets released is exactly what was tested here.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: '**/requirements.txt'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest
+      - run: python wrr.py check-rules
+
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: '**/requirements.txt'
+      - run: python -m pip install -r installer/requirements.txt
+      - name: Build
+        shell: pwsh
+        run: installer/build.ps1
+      - name: Build an older version, to test the updates with
+        shell: pwsh
+        run: |
+          python tests/older.py "$env:RUNNER_TEMP/older"
+          if ($LASTEXITCODE) { exit 1 }
+          & "$env:RUNNER_TEMP/older/installer/build.ps1"
+      - name: Install, use, update and remove it
+        shell: pwsh
+        run: >-
+          tests/installed.ps1 -Setup (Get-Item dist/*.exe).FullName -Older (Get-Item "$env:RUNNER_TEMP/older/dist/*.exe").FullName
+          -Pdf sample/sample-report.pdf
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-report
+          path: sample/
+          if-no-files-found: error
