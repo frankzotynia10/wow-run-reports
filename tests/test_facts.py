@@ -84,6 +84,13 @@ class Numbers(Folder):
         self.assertEqual(d["bosses"][0]["attempts"][0]["cooldowns"], "Barkskin")
         self.assertFalse([k for k in d["facts"] if "dreadful" in k])
 
+    def test_an_ability_with_a_drawback_is_a_cast(self):
+        """It puts a buff and a debuff with the same name on the player, and no target is logged."""
+        log = self.small()
+        for t in (20, 30):
+            log.aura(t, "APPLIED", TANK, TANK, "Wild Swings", "DEBUFF").aura(t, "APPLIED", TANK, TANK, "Wild Swings").cast(t, TANK, "Wild Swings")
+        self.assertEqual(self.compute(log.leave(60))["facts"]["brakka.casts.wild-swings"]["num"], 2)
+
     def test_healer_numbers(self):
         log = self.small(HUNT)
         for t, mana in ((10, 900), (11, 199), (12, 200), (13, 100)):

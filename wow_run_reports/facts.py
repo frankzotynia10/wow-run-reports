@@ -81,6 +81,7 @@ class Player:
         self.immune, self.avoided = Counter(), Counter()
         self.dispels = Counter()
         self.self_debuffs = set()        # harmful effects the log says the player put on themselves
+        self.self_buffs = set()          # and good ones
         self.mana = []                   # (ts, share of maximum) at each cast
         self.deaths = []
         self.stops = Counter()           # (how, stopping spell, enemy spell)
@@ -348,6 +349,8 @@ class Analysis:
 
     def _aura(self, k, ts, e, spell, src, dst, dst_enemy):
         if dst and e[5] == dst.guid and e[12] == "BUFF":
+            if e[1] == e[5]:
+                dst.self_buffs.add(spell)
             key = ("buff", dst, spell, dst.guid)
         elif dst and e[1] == e[5] == dst.guid and e[12] == "DEBUFF" and spell not in classes.CLASS_OF:
             dst.self_debuffs.add(spell)
@@ -408,8 +411,9 @@ class Analysis:
                 self.healer = h
                 h.role = "healer"
         for p in self.players:
-            # Some boss effects are logged as if each player had cast them on themselves.
-            for spell in p.self_debuffs - classes.COOLDOWNS:
+            # Some boss effects are logged as if each player had cast them on themselves. An ability with a drawback, such as
+            # Death Wish, puts a debuff on the player as well, but also a buff with the same name.
+            for spell in p.self_debuffs - p.self_buffs - classes.COOLDOWNS:
                 p.casts.pop(spell, None)
                 p.cast_times.pop(spell, None)
             p.cls, p.spec = classes.detect(p.casts, p.class_id, p.role == "tank", p.role == "healer")
