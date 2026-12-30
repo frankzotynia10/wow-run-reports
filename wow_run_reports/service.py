@@ -8,13 +8,16 @@ import sys
 import threading
 import time
 
-from . import discord, facts, history, logs, process, render, rules, writer
+from . import details, discord, facts, history, logs, process, render, rules, writer
 
 log = logging.getLogger("wrr")
 RETRY = (60, 300, 900)                 # waits before the group is told
 RETRY_LATER = (3600, 7200, 14400, 28800, 86400)
 POLL = 15                              # seconds between looks at the log folder
 DAY = 86400
+LOGIN_AGAIN = {"missing": "To use your Claude login again, reinstall Claude Code.",
+               "signedout": "To use your Claude login again, open a terminal and run: claude auth login",
+               "used": "Reviews go back to your Claude login once the limit resets."}
 
 
 class LogGone(Exception):
@@ -38,6 +41,10 @@ class Gate:
     def leave(self):
         self.current = None
 
+    def free(self):
+        """May something that can wait, such as a question to the bot, run now? It has to stop when this becomes False."""
+        return not self._held and self.current is None
+
     def hold(self, on):
         """After hold(True), once current is None it stays None."""
         with self._lock:
@@ -45,8 +52,9 @@ class Gate:
 
 
 class Service:
-    def __init__(self, config, now=time.time, post=discord.post, ask=writer.ask_claude, make_pdf=render.pdf, toast=None,
+    def __init__(self, config, now=time.time, post=discord.post, ask=None, make_pdf=render.pdf, toast=None,
                  rules_folder=None, sleep=time.sleep, gate=None):
+        """ask: stands in for writer.Claude in tests."""
         self.sleep = sleep
         self.gate = gate or Gate()
         self.stopping = threading.Event()    # for a thread in this process; other processes use stop.request
@@ -54,6 +62,9 @@ class Service:
         self.config, self.now, self.post, self.ask = config, now, post, ask
         self.make_pdf, self.toast, self.rules_folder = make_pdf, toast or show_toast, rules_folder
         self.dir = config["data_dir"]
+        self.login_trouble = ""              # why the last report needed the API key
+        self.bot = None                      # posts the reports if it is set up and connected; see bot.py
+        self.store = details.Store(self.dir)
         self.outside, self.stale = config["outside_minutes"] * 60, config["stale_minutes"] * 60
         self.scans = {}
         self.folder_missing = False
@@ -63,6 +74,8 @@ class Service:
 
     # state: since = everything that ended before this has been handled
     #        reviewed = run id -> boss pulls in it when its review was posted
+    #        queue = reports to make. "by": "discord" is for /review: it has an entry of its own next to the one of the app or
+    #                the owner, and never uses the Claude Code login. It neither replaces that one nor counts as its review.
     #        last = what happened to the latest report, for the tray menu
 
     def _read_state(self):
@@ -104,7 +117,7 @@ class Service:
 
     def _sweep(self):
         """Work folders that could not be deleted earlier, because a program still had a file in them open."""
-        folder, keep = os.path.join(self.dir, "work"), {q["id"] for q in self.state["queue"]}
+        folder, keep = os.path.join(self.dir, "work"), {work_name(q) for q in self.state["queue"]}
         for name in os.listdir(folder) if os.path.isdir(folder) else []:
             if name not in keep:
                 shutil.rmtree(os.path.join(folder, name), ignore_errors=True)
@@ -153,23 +166,26 @@ class Service:
             self.state["since"] = run.end
             self.save()
 
-    def enqueue(self, run, by_hand=False):
-        entry = next((q for q in self.state["queue"] if q["id"] == run.id), None)
+    def enqueue(self, run, by_hand=False, by="app"):
+        entry = next((q for q in self.state["queue"] if q["id"] == run.id and from_discord(q) == (by == "discord")), None)
         if entry and entry["encounters"] >= run.encounters and not entry.get("posted"):
             if by_hand:
                 entry["next_try"] = 0
             return
         if entry:
             self.state["queue"].remove(entry)
-        shutil.rmtree(self._work(run.id), ignore_errors=True)
-        self.state["queue"].append({"id": run.id, "name": run.name, "encounters": run.encounters, "visits": run.to_dict(),
-                                    "tries": 0, "next_try": 0, "told": False, "posted": False})
-        self._note("queued", self.state["queue"][-1])
-        log.info("queued run %s (%s)", run.id, run.name)
+        entry = {"id": run.id, "name": run.name, "encounters": run.encounters, "visits": run.to_dict(), "tries": 0, "next_try": 0,
+                 "told": False, "posted": False, "by": by}
+        shutil.rmtree(self._work(entry), ignore_errors=True)
+        self.state["queue"].append(entry)
+        self._note("queued", entry)
+        log.info("queued run %s (%s)%s", run.id, run.name, ", asked for in Discord" if by == "discord" else "")
+
+    def _latest(self): return next((r for r in reversed(self.runs(everything=True)) if not r.raid), None)
 
     def request_latest(self):
         """The button. Returns False if there is nothing to review."""
-        run = next((r for r in reversed(self.runs(everything=True)) if not r.raid), None)
+        run = self._latest()
         if not run:
             log.info("run-now: no dungeon run found")
             self.toast("No dungeon runs found in your combat logs.")
@@ -180,12 +196,29 @@ class Service:
             self.toast("Reviews are paused. This run is saved and will be reviewed when you resume.")
         return True
 
+    def request_from_discord(self):
+        """/review. Tells the bot what came of it."""
+        run = self._latest()
+        if not run:
+            return self._tell_bot("none")
+        if any(q["id"] == run.id and not from_discord(q) and q["encounters"] >= run.encounters for q in self.state["queue"]):
+            return self._tell_bot("waiting", run.name)    # its review is coming anyway
+        self.enqueue(run, by="discord")
+        self.save()
+        self._tell_bot("queued", run.name)
+
+    def _tell_bot(self, what, name=""):
+        if self.bot:
+            self.bot.review_found(what, plain(name) if name else "")
+
     # making and posting reports
 
-    def _work(self, id): return os.path.join(self.dir, "work", id)
+    def _work(self, entry): return os.path.join(self.dir, "work", work_name(entry))
 
     def work_queue(self):
-        for entry in list(self.state["queue"]):
+        for entry in sorted(self.state["queue"], key=from_discord):    # those wait for all the others
+            if entry not in self.state["queue"]:    # the review of the app made it unnecessary
+                continue
             if self.stop_wanted():
                 return
             if entry["next_try"] <= self.now() and not is_paused(self.dir) and self.gate.enter(entry):
@@ -203,7 +236,9 @@ class Service:
             self._send(entry)
         except discord.DiscordError as e:
             self._failed(entry, str(e), discord_down=e.unreachable, wait=e.retry_after)
-        except (writer.WriterError, render.RenderError) as e:
+        except writer.WriterError as e:
+            self._failed(entry, str(e), kind=e.kind)
+        except render.RenderError as e:
             self._failed(entry, str(e))
         except LogGone:
             self._drop(entry)
@@ -212,30 +247,97 @@ class Service:
             self._failed(entry, "something went wrong, see the app's log")
 
     def _make(self, entry):
-        work = self._work(entry["id"])
-        make_report(logs.Run.from_dict(entry["visits"]), work, history.path(self.dir, entry["visits"][0]["instance"]),
-                    self.config, self.ask, self.make_pdf, self.rules_folder)
+        claude = self.ask or writer.Claude("discord" if from_discord(entry) else "app")
+        try:
+            make_report(logs.Run.from_dict(entry["visits"]), self._work(entry), history.path(self.dir, entry["visits"][0]["instance"]),
+                        self.config, claude, self.make_pdf, self.rules_folder)
+        finally:
+            if not self.ask:
+                self._account(entry, claude)
+
+    def _account(self, entry, claude):
+        """What it cost goes in the log. If the API key had to help out, the owner hears about it once."""
+        if claude.usage.calls:
+            log.info("run %s: Claude API: %s", entry["id"], claude.usage)
+        if claude.way == "login":
+            self.login_trouble = ""
+        elif claude.trouble and claude.way:
+            log.warning("run %s: used the API key, because %s", entry["id"], claude.trouble)
+            if claude.trouble.kind != self.login_trouble:
+                self.toast(f"I used your Claude API key for this review because {claude.trouble}. {LOGIN_AGAIN[claude.trouble.kind]}")
+            self.login_trouble = claude.trouble.kind
 
     def _send(self, entry):
-        work = self._work(entry["id"])
+        work = self._work(entry)
         if not entry["posted"]:
             with open(os.path.join(work, "facts.json"), encoding="utf-8") as f:
                 data = json.load(f)
-            self.post(self.config["discord_webhook_url"], message(data), os.path.join(work, pdf_name(data)))
+            entry["message"] = self._post_report(entry, message(data), os.path.join(work, pdf_name(data)))
             entry["posted"] = True
             self._note("posted", entry)
-            self.state["reviewed"][entry["id"]] = entry["encounters"]
-            self.state["reviewed"] = dict(list(self.state["reviewed"].items())[-20:])
+            if not from_discord(entry):
+                self.state["reviewed"][entry["id"]] = entry["encounters"]
+                self.state["reviewed"] = dict(list(self.state["reviewed"].items())[-20:])
             self.save()    # from here on a restart must not post it again
             log.info("posted the review of run %s", entry["id"])
+        self._keep_details(entry)
         with open(os.path.join(work, "record.json"), encoding="utf-8") as f:
             record = json.load(f)
         history.write_json(history.path(self.dir, entry["visits"][0]["instance"]), record)
-        self.state["queue"].remove(entry)
+        done = [q for q in self.state["queue"] if q is entry or not from_discord(entry) and from_discord(q)
+                and q["id"] == entry["id"] and q["encounters"] <= entry["encounters"]]
+        self.state["queue"] = [q for q in self.state["queue"] if q not in done]
         self.save()
-        shutil.rmtree(work, ignore_errors=True)
+        for q in done:
+            shutil.rmtree(self._work(q), ignore_errors=True)
 
-    def _failed(self, entry, reason, discord_down=False, wait=0):
+    def _post_report(self, entry, text, file):
+        """Through the bot if it is connected, or else the webhook. Returns the ids of the message, or None.
+
+        When the answer of Discord to the bot got lost, the review may be there or not. It then stays in the queue like after
+        a webhook that could not be reached, but unlike there it is looked up in the channel before it is posted again.
+        """
+        lost = entry.get("bot_post")    # {"at", "nonce"} of a post by the bot that was never confirmed
+        ready = self.bot and self.bot.ready()
+        if lost and self.bot:
+            from .bot import NotSent, Unsure
+            if not ready:
+                raise discord.DiscordError("the bot has to reconnect to check whether the review was already posted", unreachable=True)
+            try:
+                found = self.bot.find_report(file, lost["at"])
+            except (NotSent, Unsure) as e:
+                raise discord.DiscordError(f"the bot couldn't check whether the review was already posted ({e})", unreachable=True) from None
+            if found:
+                log.info("run %s: the review was there already", entry["id"])
+                return found
+            log.info("run %s: the review did not arrive, using the webhook", entry["id"])
+        elif ready:
+            from .bot import NotSent, Unsure
+            nonce = os.urandom(12).hex()
+            entry["bot_post"] = {"at": self.now(), "nonce": nonce}
+            self.save()    # so a crash right after posting is not forgotten either
+            try:
+                return self.bot.post_report(text, file, nonce)
+            except NotSent as e:
+                log.warning("run %s: the bot could not post the review (%s), using the webhook", entry["id"], e)
+            except Unsure as e:
+                raise discord.DiscordError(str(e), unreachable=True) from None
+        if entry.pop("bot_post", None):
+            self.save()
+        return self.post(self.config["discord_webhook_url"], text, file)
+
+    def _keep_details(self, entry):
+        """For questions to the bot. The review is out already, so nothing that goes wrong here may get in the way."""
+        work = self._work(entry)
+        try:
+            if os.path.exists(os.path.join(work, "details.json")):
+                done = history.read_json(os.path.join(work, "report.json"))
+                self.store.save(details.with_report(history.read_json(os.path.join(work, "details.json")), done["report"],
+                                                    done["comparison"]), entry.get("message"))
+        except Exception as e:
+            log.warning("run %s: its details could not be saved: %s", entry["id"], describe(e))
+
+    def _failed(self, entry, reason, discord_down=False, wait=0, kind=""):
         entry["tries"] += 1
         n = entry["tries"]
         delay = RETRY[n - 1] if n <= len(RETRY) else 900 if discord_down else \
@@ -243,6 +345,8 @@ class Service:
         entry["next_try"] = self.now() + max(delay, wait)
         self._note("failed", entry)
         log.warning("run %s, try %d failed: %s", entry["id"], n, reason)
+        if from_discord(entry) and not entry["posted"] and not discord_down and (kind in writer.LASTING or n > len(RETRY)):
+            return self._give_up(entry, reason, kind)
         if n > len(RETRY) and not entry["told"]:
             text = f"The review for {plain(entry['name'])} is delayed: {reason}. The run is saved and I'll keep trying."
             if discord_down:
@@ -257,13 +361,27 @@ class Service:
                 entry["told"] = True
         self.save()
 
-    def _drop(self, entry):
-        log.error("run %s: its combat log is gone; dropped", entry["id"])
-        text = f"Can't review {plain(entry['name'])}: the combat log was deleted before the review was finished."
+    def _give_up(self, entry, reason, kind):
+        """A review someone asked for in Discord. They can ask again, so it doesn't stay in the queue for days."""
+        self._remove(entry)
+        if self.bot and not self.bot.tell_trouble(kind):    # everyone knows already
+            return
+        try:
+            self.post(self.config["discord_webhook_url"], f"I couldn't review {plain(entry['name'])}: {reason}. "
+                      "Once that's fixed, use /review again.")
+        except discord.DiscordError as e:
+            log.warning("the comment could not be posted: %s", e)
+
+    def _remove(self, entry):
         self.state["queue"].remove(entry)
         self._note("failed", entry)
         self.save()
-        shutil.rmtree(self._work(entry["id"]), ignore_errors=True)
+        shutil.rmtree(self._work(entry), ignore_errors=True)
+
+    def _drop(self, entry):
+        log.error("run %s: its combat log is gone; dropped", entry["id"])
+        text = f"Can't review {plain(entry['name'])}: the combat log was deleted before the review was finished."
+        self._remove(entry)
         try:
             self.post(self.config["discord_webhook_url"], text)
         except discord.DiscordError as e:
@@ -302,12 +420,14 @@ class Service:
                     entry["next_try"] = 0
                 self.save()
                 return True
-            by_hand = clear_request(self.dir, "run-now")
-            if by_hand or self.now() >= next_look:
+            by_hand, from_bot = clear_request(self.dir, "run-now"), clear_request(self.dir, "run-now-discord")
+            if by_hand or from_bot or self.now() >= next_look:
                 try:
                     if by_hand:
                         self.request_latest()
-                    self.check_logs()
+                    self.check_logs()    # first, so a run that is over gets its own review and /review has nothing to add
+                    if from_bot:
+                        self.request_from_discord()
                     self.work_queue()
                     self.trouble = ""
                 except Exception as e:    # a full disk or a locked file must not end the watcher
@@ -325,7 +445,13 @@ class Service:
             self.sleep(1)
 
 
-def make_report(run, work, previous_file, config, ask=writer.ask_claude, make_pdf=render.pdf, rules_folder=None):
+def from_discord(entry): return entry.get("by") == "discord"    # an entry from before version 1.1.0 has no "by"
+
+
+def work_name(entry): return entry["id"] + ("-discord" if from_discord(entry) else "")
+
+
+def make_report(run, work, previous_file, config, ask, make_pdf=render.pdf, rules_folder=None):
     """Fills the work folder. Steps that finished in an earlier try are not repeated."""
     os.makedirs(work, exist_ok=True)
     file = lambda name: os.path.join(work, name)
@@ -340,7 +466,13 @@ def make_report(run, work, previous_file, config, ask=writer.ask_claude, make_pd
     if not os.path.exists(file("facts.json")):
         if any(os.path.isdir(os.path.dirname(v.file)) and not os.path.exists(v.file) for v in run.visits):
             raise LogGone
-        history.write_json(file("facts.json"), facts.compute(run, lambda c, s: rules.for_spec(all_rules, c, s)))
+        analysis = details.Analysis(run)
+        data = facts.compute(run, lambda c, s: rules.for_spec(all_rules, c, s), analysis)
+        try:
+            history.write_json(file("details.json"), details.compute(run, analysis, data))
+        except Exception as e:    # only the bot needs them
+            log.warning("run %s: no details for the bot: %s", run.id, describe(e))
+        history.write_json(file("facts.json"), data)
     data = read("facts.json")
     if not data["players"]:
         raise writer.WriterError("the combat log shows no group members; advanced combat logging may be off")
@@ -377,7 +509,7 @@ def message(data):
 
 
 def describe(error):
-    """Type and place of an error, without its text, which could hold the webhook address."""
+    """Type and place of an error, without its text, which could hold the webhook address, the bot token or the API key."""
     tb = error.__traceback__
     while tb and tb.tb_next:
         tb = tb.tb_next

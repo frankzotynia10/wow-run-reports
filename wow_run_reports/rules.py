@@ -139,5 +139,66 @@ def _read(folder):
     return files, problems
 
 
+def written(rule):
+    """The rule in the format of the files."""
+    lines = [f"## {rule['id']}", f"status: {rule['status']}", f"source: {rule['source']}", f"checked: {rule['checked']}"]
+    lines += [f"spells: {', '.join(rule['spells'])}"] if rule["spells"] else []
+    lines += [f"value {name}: {value}" for name, value in rule["values"].items()]
+    return "\n".join(lines) + f"\n\n{rule['text']}\n"
+
+
+def find(id):
+    """(the rule that is in use, the file it belongs to without .md), or (None, "")."""
+    return next(((r, name) for name, found in load()[0].items() for r in found if r["id"] == id), (None, ""))
+
+
+class RuleError(Exception):
+    """Safe to print."""
+
+
+def put(rule, scope):
+    """Writes one rule to the user's folder, in the place of the one with the same id. Everything else in the file stays
+    as it was, and if that cannot be made sure nothing is written. scope: the file a new rule goes in, without .md."""
+    text = written(rule)
+    if parse(text) != ([rule], []):
+        raise RuleError("the rule is not in the right format")
+    os.makedirs(OWN, exist_ok=True)
+    names = [n for n in sorted(os.listdir(OWN)) if n.lower().endswith(".md") and n.lower() != "readme.md"]
+    contents = {}
+    for name in names:
+        try:
+            with open(os.path.join(OWN, name), encoding="utf-8", newline="") as f:
+                contents[name] = f.read()
+        except (OSError, UnicodeDecodeError):    # load() skips this file as well
+            if name.lower() == f"{scope}.md":
+                raise RuleError(f"{name} in your rules folder can't be read") from None
+    holds = lambda name: any(r["id"] == rule["id"] for r in parse(contents[name])[0])
+    name = next(filter(holds, contents), None) or next((n for n in contents if n.lower() == f"{scope}.md"), f"{scope}.md")
+    old = contents.get(name, "")
+    ends = "\r\n" if "\r\n" in old else "\n"
+    mark = "\ufeff" if old.startswith("\ufeff") else ""    # Windows editors may add it
+    parts = re.split(r"(?m)^(?=## )", old.removeprefix(mark))
+    # The block that counts is the first good one with this id, or else one with a mistake in it.
+    same = [i for i, part in enumerate(parts) if part[:3] == "## " and part[3:].partition("\n")[0].strip() == rule["id"]]
+    at = next((i for i in same if parse(parts[i])[0]), same[0] if same else None)
+    text = text.replace("\n", ends)
+    if at is None:
+        if old and not old.endswith("\n"):
+            parts.append(ends)
+        parts.append((ends if old.strip() else "") + text)
+    else:
+        parts[at] = text + (ends if at < len(parts) - 1 else "")
+    new = mark + "".join(parts)
+    others = lambda text: [r for r in parse(text)[0] if r["id"] != rule["id"]]
+    if others(new) != others(old) or rule not in parse(new)[0]:
+        raise RuleError(f"{name} in your rules folder has a mistake in it. Run check-rules")
+    path = os.path.join(OWN, name)
+    with open(path + ".tmp", "w", encoding="utf-8", newline="") as f:
+        f.write(new)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".tmp", path)
+
+
 def for_spec(files, cls, spec):
     return (files.get(f"{cls}-{spec}", []) if spec else []) + files.get(cls, []) if cls else []

@@ -165,6 +165,7 @@ class Analysis:
         self.enemy_starts = []           # [ts, guid, caster, spell, school, end ts, outcome]
         self.open_casts = {}
         self.cast_len = defaultdict(list)
+        self.stopped = []                # (ts, player key, spell, enemy, enemy spell, "confirmed" or "inferred")
         self.stuns = []                  # (ts, target guid, player, spell, is a true interrupt)
         self.fights = []                 # moments with damage
         self.auras = {}                  # (kind, player, spell, target guid) -> start
@@ -464,6 +465,7 @@ class Analysis:
         if row[4] != PHYSICAL:           # the same casts as in the group's numbers
             name = s[3].replace(" Effect", "").replace(" (Bear)", "")
             s[2].stops[row[7], name, row[3]] += 1
+            self.stopped.append((s[0], s[2].key, name, row[2], row[3], row[7]))
 
     def _find_wipes(self):
         deaths = sorted(((t, p, l) for p in self.players for t, l in p.deaths), key=lambda d: d[0])
@@ -499,9 +501,10 @@ def join(names):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else "none"
 
 
-def compute(run, rules=None):
-    """rules: optional callable (class, spec) -> list of rules, used to report spells that were never cast."""
-    a = Analysis(run)
+def compute(run, rules=None, analysis=None):
+    """rules: optional callable (class, spec) -> list of rules, used to report spells that were never cast.
+    analysis: of this run, if there is one already."""
+    a = analysis or Analysis(run)
     facts, more = {}, {}    # more: the end of long lists, only for comparing with the next run
 
     def put(id, text, label, num=None, kind="text", rest=False):
