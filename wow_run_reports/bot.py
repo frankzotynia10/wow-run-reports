@@ -29,13 +29,14 @@ LIMIT = 1900             # characters in one message
 
 # What the bot says. Everything else it posts comes from answers.py.
 FAILED = "I couldn't come up with an answer I trust, so I'd rather not guess. Try asking it another way."
-GONE = f"I don't have the details of that run. I can only answer questions about the last {details.KEEP} runs, and not about " \
-       "ones from before I could do this."
+GONE = f"I don't have the details of that run. I only keep them for the last {details.KEEP} runs, starting with version 1.1.0."
 NO_RUNS = "I don't have any runs to look at yet. Once the next review is posted, ask away."
 HELP = "I can help with your dungeon runs. Ask me why someone died, what happened on a pull or who cast what. If a rule in a " \
        "review is wrong, tell me what it should be."
 FULL = "I've got a lot of questions waiting. Give me a few minutes, then ask again."
-PAUSED = "I'm paused right now. I'll answer once I'm turned back on."
+PAUSED = "I'm paused right now. I'll answer when reviews are resumed."
+OFF = "Questions are turned off right now."
+DECLINED = "Claude declined to answer that. Try asking it another way."
 NO_KEY = "I can't answer questions yet. The app needs a Claude API key for that. Whoever runs it can add one in Settings."
 NO_CREDIT = "I can't answer questions right now: {}. I'll be back once that's fixed."
 NOT_OWNER = "Only the bot's owner can approve or reject rule changes."
@@ -347,6 +348,8 @@ class Bot:
             return job.tries > 2
         except writer.WriterError as e:
             log.warning("bot: %s", e)
+            if e.kind == "refused":
+                return self._post(job, place, DECLINED)
             if e.kind not in writer.LASTING:
                 return self._post(job, place, f"I can't answer right now: {e}. Try again in a bit.")
             if not self.tell_trouble(e.kind):
@@ -359,7 +362,8 @@ class Bot:
         buttons = ""
         if kind == "change":
             buttons, found = self._propose(found, m)
-        return self._post(job, place, FAILED if kind == "failed" else found, buttons, keep=True)
+        text = found if buttons else FAILED if kind == "failed" else plain(found)
+        return self._post(job, place, text, buttons, keep=True)
 
     def _place(self, m, detail):
         """The thread the answer goes in."""
@@ -492,7 +496,7 @@ class Bot:
                 return True, ""
             told, asked["told"] = asked["told"], True
             self._save()
-            return False, "" if told else "That's all the questions I can take today. I'll be back after midnight."
+            return False, "" if told else "That's all the questions I can take today. I'll be back after midnight." if most else OFF
 
     # rule changes
 
@@ -566,7 +570,9 @@ class Bot:
         """Why /review can't be used right now, or ""."""
         if not self.has_key:
             return "I can't start a review yet. The app needs a Claude API key for that. Whoever runs it can add one in Settings."
-        return "Reviews are paused right now. Try again once they're turned back on." if self.paused() else ""
+        if not self.config["bot_questions_per_day"]:
+            return "Questions and /review are turned off right now."
+        return "Reviews are paused right now. Try again when they're resumed." if self.paused() else ""
 
     def review(self, id):
         """Asks the watcher for a review of the latest run. Returns what to answer."""
@@ -606,20 +612,22 @@ def proposal_text(change):
             text.append(f"Spells: {plain(', '.join(rule['spells']))}")
         if rule["values"]:
             text.append("Numbers: " + plain(", ".join(f"{name.replace('-', ' ')} {value}" for name, value in rule["values"].items())))
-        text.append("Status: " + ("confirmed" if rule["status"] == "confirmed" else "not confirmed, so reviews will only ask about it"))
+        text.append("Status: " + ("confirmed" if rule["status"] == "confirmed" else "not confirmed, so reviews will only raise it as a question"))
         return "\n".join(f"> {line}" for line in text)
 
     old, new = change["before"], change["rule"]
     text = f"**Rule change: {new['id']}**\n" if old else f"**New rule: {new['id']}**\nFor: {change['scope'].replace('-', ' ')}\n"
-    if old:
-        shown = show(old)
-        text += f"Now:\n{shown if len(shown) < 900 else shown[:900] + '...'}\n"
-    return text + f"Suggested:\n{show(new)}\nThe bot's owner can approve or reject this."
+    end = f"Suggested:\n{show(new)}\nThe bot's owner can approve or reject this."
+    if old:    # its text comes from a file, so it can have any length. Cut, because the buttons need all of it in one message.
+        shown, room = show(old), LIMIT - len(text) - len(end) - max(map(len, OUTCOME.values())) - 20
+        text += f"Now:\n{shown if len(shown) <= room else shown[:room].rstrip(chr(92)) + '...'}\n"
+    return text + end
 
 
 def plain(text):
-    """Text from a file in a Discord message: Markdown shows as it was typed."""
-    return re.sub(r"([\\*_`~|<>\[\]])", r"\\\1", " ".join(text.split()))
+    """Text for a Discord message by someone else: Markdown shows as it was typed, and links are left out."""
+    text = answers.LINK.sub("(link)", " ".join(text.split()))
+    return re.sub(r"([\\*_`~|<>\[\]]|^[#-])", r"\\\1", text)
 
 
 def _all_answers(found):

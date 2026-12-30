@@ -88,13 +88,14 @@ Answer with one JSON object that matches the schema and nothing else.
 INSTRUCTIONS = INTRO + KINDS + writer.NUMBERS + compact.GUIDE + MECHANICS + writer.STYLE + WHAT
 
 # Characters that mean something in Discord or in the rules files.
-MARKUP = re.compile(r"[<>{}@#*_`~|\\\[\]\r\n]|https?:|www\.|discord\.gg", re.I)
+MARKUP = re.compile(r"[<>{}@#*_`~|\\\[\]\r\n]", re.I)
+ADDRESS = re.compile(r"\w+:/|\bwww\.|\w\.[^\W\d_]{2,}", re.I)    # evil.com, also without anything in front of it
 NOT_A_RULE = re.compile(r"\b(?:ignore (?:all|any|previous|the)|instructions?|prompts?|webhooks?|passwords?|tokens?|api keys?)\b", re.I)
 SMALL = {w: str(i) for i, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
     "nineteen twenty".split())} | {"thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70", "eighty": "80",
                                    "ninety": "90"}
-LINK = re.compile(r"(?:https?://|www\.|discord\.gg/)\S+", re.I)
+LINK = re.compile(r"(?:\w+://|www\.|discord\.gg/|discord(?:app)?\.com/)\S+", re.I)
 
 
 def numbers_in(text):
@@ -138,6 +139,8 @@ class Checker(validate.Checker):
 
     def _answer_item(self, item, where):
         """The checks of a report, and on top of those every sentence is looked at by itself, see claims.py."""
+        if isinstance(item, dict) and ADDRESS.search(self._masked(item.get("text"))):
+            self.errors.append(f"{where}: no web addresses, and a space after every full stop")
         if isinstance(item, dict) and item.get("basis") == "unknown":
             self.text(item.get("text"), where, "unknown", limit=400)
             if item.get("rules"):
@@ -204,7 +207,7 @@ class Checker(validate.Checker):
             err("at most 6 spells and 6 values")
         texts = [c["text"], *c["spells"], *(v["value"] for v in c["values"])]
         for t in texts:
-            if MARKUP.search(t) or not t.isprintable():
+            if MARKUP.search(t) or ADDRESS.search(t) or not t.isprintable():
                 err("no links, line breaks, placeholders or markup")
                 break
         if NOT_A_RULE.search(" ".join(texts)):

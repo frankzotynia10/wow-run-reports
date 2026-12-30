@@ -235,6 +235,22 @@ class Checks(WithBot):
         self.assertNotEqual(self.errors(say(("Brakka should wear plate.", "unknown", ()))), "")
         self.assertNotEqual(self.errors(say(("The log doesn't show it, but it was 40.", "unknown", ()))), "")
 
+    def test_addresses_are_rejected(self):
+        n = "Brakka took {{death.4.taken}} damage"
+        for text in (n + ", see evil.com", n + ", see discord.gg/evil", n + ", see x.co/y", n + ".Sorry about that.", "javascript:/x " + n):
+            self.assertIn("web address", self.errors(say((text, "log", ()))), text)
+        self.assertEqual(self.errors(say((n + " in {{death.4.window}}.", "log", ()))), "")
+        for text in ("Swipe hits 4 enemies, see evil.com", "Swipe hits 4 enemies. discord.gg/evil"):
+            self.assertIn("links", self.errors(change(text=text), "4"), text)
+
+    def test_markup_shows_as_it_was_typed(self):
+        self.save_run()
+        self.replies = [say(("**Brakka** took `{{death.4.taken}}` damage, ||really||, _so_ [much](here).", "log", ()))]
+        self.ask(mentioned=True)
+        self.assertEqual(self.link.sent[0][1], r"\*\*Brakka\*\* took \`900\` damage, \|\|really\|\|, \_so\_ \[much\](here).")
+        self.assertEqual(bot.plain("# Big"), r"\# Big")
+        self.assertEqual(bot.plain("- see https://x.example/a or discord.gg/evil"), r"\- see (link) or (link)")
+
     def test_a_rejected_answer_is_asked_again_and_then_given_up(self):
         self.save_run()
         self.replies = [say(("It was 900.", "log", ())), GOOD_ANSWER]
@@ -360,6 +376,24 @@ class Proposals(WithBot):
         self.assertLess(len(shown), 2000)
 
 
+    def test_the_longest_one_fits_in_a_message(self):
+        """With the buttons on it, and with the outcome under it."""
+        long = GOOD.replace("Swipe hits up to 3 enemies in front of the bear.", "Swipe_hits *all* of them. " * 200)
+        self.write(os.path.join(rules.OWN, "druid-bear.md"), long)
+        most = change(text=("Swipe hits up to 4 enemies. " * 20)[:400].strip(), spells=["Swipe"] * 6,
+                      values=[{"name": c * 30, "value": "4 enemies in front of a bear in the cave"[:40]} for c in "abcdef"])
+        for answer in (most, change(id="bear-" + "x" * 45, **{k: most["change"][0][k] for k in ("text", "spells", "values")})):
+            self.link.sent.clear()
+            id, shown = self.propose(answer)
+            self.assertEqual(len(self.link.sent), 2)    # the proposal, and where it is
+            self.assertLessEqual(len(shown), bot.LIMIT)
+            for text in (most["change"][0]["text"], "f" * 30, "approve or reject"):
+                self.assertIn(text, shown)
+            for status in bot.OUTCOME:
+                self.assertLessEqual(len(f"{shown}\n\n{bot.OUTCOME[status]}"), 2000)
+            self.assertIn("Approved", self.bot.decide(id, True, OWNER)[0])
+
+
 class Limits(WithBot):
     def setUp(self):
         super().setUp()
@@ -384,8 +418,19 @@ class Limits(WithBot):
     def test_zero_turns_questions_off(self):
         self.config_["bot_questions_per_day"] = 0
         self.start()
-        self.ask(mentioned=True)
-        self.assertEqual(self.prompts, [])
+        for _ in range(2):
+            self.ask(mentioned=True)
+        self.assertEqual((self.prompts, [s[1] for s in self.link.sent]), ([], [bot.OFF]))
+
+    def test_a_question_that_waited_for_more_than_a_day(self):
+        self.paused = True
+        old = self.ask(channel=REPORT, parent=CHANNEL)
+        self.clock += 86401
+        new = self.ask(channel=REPORT, parent=CHANNEL)
+        self.paused = False
+        self.work()
+        self.assertEqual([s[2] for s in self.link.sent], [new.id])
+        self.assertIn(old.id, self.bot.state["handled"])
 
     def test_a_full_queue(self):
         self.gate.enter("a report")
@@ -649,6 +694,17 @@ class NoApi(WithBot):
         self.replies = [writer.WriterError("the Claude API account is out of credit", "credit")]
         self.ask(channel=REPORT, parent=CHANNEL)
         self.assertEqual(len(self.link.sent), 3)
+        self.clock += 86000
+        self.ask(channel=REPORT, parent=CHANNEL)
+        self.assertEqual(len(self.link.sent), 3)
+        self.clock += 1000    # a day later they are told again
+        self.ask(channel=REPORT, parent=CHANNEL)
+        self.assertEqual((len(self.link.sent), len(self.told)), (4, 3))
+
+    def test_an_answer_that_claude_declines(self):
+        self.replies = [writer.WriterError(writer.api.SAYS["refused"], "refused")]
+        self.ask(channel=REPORT, parent=CHANNEL)
+        self.assertEqual((self.link.sent[0][1], self.told), (bot.DECLINED, []))
 
     def test_trouble_that_passes(self):
         self.replies = [writer.WriterError("the Claude API can't be reached", "down")]
@@ -677,9 +733,17 @@ class Review(WithBot):
         self.assertIn("couldn't find", self.review("none", ""))
 
     def test_it_counts(self):
+        self.config_["bot_questions_per_day"] = 1
+        self.start()
+        self.review()
+        self.bot.request_review = lambda: self.fail("that is one too many")
+        self.assertIn("midnight", self.bot.review(78))
+        self.assertIn("midnight", self.bot.review(79))
+
+    def test_turned_off(self):
         self.config_["bot_questions_per_day"] = 0
         self.start()
-        self.assertIn("midnight", self.review())
+        self.assertIn("turned off", self.bot.no_review())
 
 
 class Status(WithBot):

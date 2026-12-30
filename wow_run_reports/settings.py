@@ -158,7 +158,7 @@ def window(smoke=False, tell=""):
     field(7, "Bot questions per day", per_day, "The bot stops answering after this many and starts again at midnight.")
     hidden(9, "Claude API key (for the bot)", key, "claude_api_key", "Reviews use your Claude login. Questions in Discord use this key. "
            "Create one at platform.claude.com and set a spend limit there.")
-    field(11, "Bot model", api_model, "The Claude model for questions in Discord. sonnet costs about half as much as opus.")
+    field(11, "Bot model", api_model, "The Claude model for questions in Discord. Sonnet costs about half as much as Opus.")
     field(13, "Review model", model, "The Claude model for reviews. Leave blank for the default, or type opus, sonnet or haiku.")
     if config.FROZEN:
         ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=15, column=1, sticky="w")

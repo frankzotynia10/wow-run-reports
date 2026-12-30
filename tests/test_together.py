@@ -531,6 +531,18 @@ class TrayAndBot(Home):
         self.until(lambda: not c.thread.is_alive())
         made[0].stop.assert_called_once()
 
+    def test_the_old_bot_is_gone_before_the_new_program_starts(self):
+        """Or both of them would answer."""
+        order, made = [], mock.Mock(status={"state": "connected", "text": ""}, connected=True)
+        made.stop.side_effect = lambda: order.append("bot")
+        c = self.controller(lambda *a, **k: made)
+        c.launch = lambda *a: order.append(a)
+        c.thread.start()
+        self.until(lambda: self.services and self.services[0].bot)
+        with mock.patch.object(c.lock, "release", lambda: order.append("lock")):
+            c._restart()
+        self.assertEqual(order, ["bot", "lock", ("tray",)])
+
     def test_no_token_no_bot(self):
         c = self.controller(lambda *a, **k: self.fail("there is no token"), discord_bot_token="")
         c.thread.start()

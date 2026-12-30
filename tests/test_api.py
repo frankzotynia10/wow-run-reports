@@ -138,6 +138,15 @@ class Asking(unittest.TestCase):
         self.ask(answer("{}", model="claude-new-1"), name="claude-new-1")
         self.assertIn("unknown cost", str(self.usage))
 
+    def test_the_cost_when_another_model_took_over(self):
+        for model, price in (("claude-opus-5", 5 + 25 + .5 + 6.25), ("claude-opus-4-8", 5 + 25 + .5 + 6.25), ("claude-sonnet-5", 2 + 10 + .2 + 2.5),
+                             ("claude-opus-5-5", 4 + 20 + .2 + 5), ("claude-opus-5-5-20300101", 4 + 20 + .2 + 5)):
+            usage = api.Usage()
+            usage.add(model, mock.Mock(input_tokens=10 ** 6, output_tokens=10 ** 6, cache_read_input_tokens=10 ** 6, cache_creation_input_tokens=10 ** 6))
+            self.assertAlmostEqual(usage.dollars, price, msg=model)
+        usage.add("claude-opus-5-9", mock.Mock(input_tokens=1, output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+        self.assertFalse(usage.priced)    # not the price of claude-opus-5
+
     def test_what_a_failed_answer_cost_counts_too(self):
         self.trouble(answer('{"a"', "max_tokens"))
         self.assertEqual((self.usage.calls, self.usage.out), (1, 3000))
@@ -148,7 +157,9 @@ class Asking(unittest.TestCase):
             self.server.requests.clear()
             self.ask(answer("{}"), name=name)
             self.assertEqual(self.server.bodies[0]["model"], sent)
-        self.assertNotIn("effort", self.server.bodies[0]["output_config"])    # an older model may not know it
+        self.assertNotIn("fallbacks", self.server.bodies[0])
+        self.ask(answer("{}"), name="claude-old-1")
+        self.assertNotIn("effort", self.server.bodies[-1]["output_config"])    # an older model may not know it
         self.ask(answer("{}"), name="haiku")
         self.assertNotIn("fallbacks", self.server.bodies[-1])
 
@@ -161,6 +172,16 @@ class Asking(unittest.TestCase):
                             (error(504, "timeout_error"), "down"), (error(529, "overloaded_error"), "down")):
             with self.subTest(reply[1]["error"]["type"]):
                 self.assertEqual(self.trouble(reply), kind)
+
+    def test_out_of_money_without_a_code_for_it(self):
+        for status, text, kind in (
+                (400, "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing. secret", "credit"),
+                (400, "You have reached your specified API usage limits. You will regain access on 2030-01-01. secret", "credit"),
+                (403, "This workspace has reached its spend limit. secret", "credit"), (429, "Monthly spending limit reached. secret", "credit"),
+                (429, "This would exceed your rate limit, see usage limits in the billing docs. secret", "limit"),
+                (400, "messages: text is too long. secret", "request"), (500, "billing. secret", "down")):
+            with self.subTest(text):
+                self.assertEqual(self.trouble(error(status, {429: "rate_limit_error", 500: "api_error"}.get(status, "invalid_request_error"), text=text)), kind)
 
     def test_an_error_halfway(self):
         start = answer("{}")[:6]

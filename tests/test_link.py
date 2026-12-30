@@ -5,6 +5,7 @@ import os
 import threading
 import time
 import unittest
+from unittest import mock
 
 from wow_run_reports import bot, link, rules
 from tests.test_bot import GOOD_ANSWER, KEY, TOKEN, WithBot, change
@@ -366,6 +367,33 @@ class Connection(WithBot):
         said = self.discord.called("POST", "/callback")[1]["data"]
         self.assertIn("needs a Claude API key", said["content"])
         self.assertEqual(said["flags"], 64)
+
+    def test_review_in_another_channel(self):
+        self.connect()
+        self.until(lambda: self.discord.called("PUT", "/commands"))
+        self.bot.request_review = lambda: self.fail("not from there")
+        self.discord.interaction(2, ANNA, {"id": "77", "name": "review", "type": 1, "guild_id": str(GUILD)}, channel_id=str(OTHER),
+                                 channel=self.discord.channel(OTHER))
+        self.until(lambda: self.discord.called("POST", "/callback"))
+        said = self.discord.called("POST", "/callback")[0]["data"]
+        self.assertEqual((said["content"], said["flags"]), (f"Use this in <#{CHANNEL}>.", 64))
+
+    def test_a_message_from_another_server(self):
+        self.connect()
+        self.report()
+        m = self.discord.message(f"<@{APP}> why did Brakka die?", mentions=[APP])
+        self.discord.dispatch("MESSAGE_CREATE", {**m, "guild_id": str(GUILD + 500)})
+        time.sleep(0.5)
+        self.assertEqual((self.prompts, self.bot.jobs), ([], []))
+        self.discord.says(f"<@{APP}> why did Brakka die?", mentions=[APP])
+        self.until(lambda: self.answers())
+
+    def test_who_may_approve(self):
+        person = lambda id, state="accepted", role="admin": mock.Mock(
+            id=id, membership_state=library.TeamMembershipState[state], role=library.TeamMemberRole[role])
+        self.assertEqual(link.owners(mock.Mock(team=None, owner=mock.Mock(id=1))), {1})
+        team = mock.Mock(owner_id=1, members=[person(2), person(3, role="developer"), person(4, role="read_only"), person(5, "invited")])
+        self.assertEqual(link.owners(mock.Mock(team=team)), {1, 2, 3})
 
     def test_catching_up(self):
         self.connect()

@@ -16,12 +16,14 @@ URL = "https://api.anthropic.com"
 MODEL = "claude-opus-5-6"
 SHORT = {"": MODEL, "default": MODEL, "opus": MODEL, "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
 # Dollars for a million tokens: input, output, cache read, cache write (5 minutes). From platform.claude.com, December 2026.
-# The 5.5 models are here because Anthropic can hand a request that the first model declines to them.
+# The older ones are here because Anthropic can hand a request that the first model declines to one of them.
 PRICES = {
     "claude-opus-5-6": (4, 20, .20, 5), "claude-opus-5-5": (4, 20, .20, 5),
-    "claude-sonnet-5-6": (2, 10, .10, 2.5), "claude-sonnet-5-5": (2, 10, .10, 2.5),
+    "claude-opus-5": (5, 25, .50, 6.25), "claude-opus-4-8": (5, 25, .50, 6.25),
+    "claude-sonnet-5-6": (2, 10, .10, 2.5), "claude-sonnet-5-5": (2, 10, .10, 2.5), "claude-sonnet-5": (2, 10, .20, 2.5),
     "claude-haiku-5-5": (.10, .50, .01, .125),    # up to 100,000 tokens of input, which is more than we ever send
 }
+NEW = ("claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5")    # these take FALLBACKS
 FALLBACKS = "server-side-fallback-2026-07-01"
 EFFORT = "medium"
 LONGEST = 64000          # tokens in an answer, the thinking included. Only a stop for when something is off.
@@ -81,7 +83,7 @@ class Usage:
         if name not in self.models:
             self.models += (name,)
         self.fresh, self.out, self.read, self.written = (a + b for a, b in zip((self.fresh, self.out, self.read, self.written), counts))
-        price = next((p for m, p in PRICES.items() if name == m or name.startswith(m + "-")), None)
+        price = next((p for m, p in PRICES.items() if re.fullmatch(re.escape(m) + r"(-\d{8})?", name)), None)
         if price:
             self.dollars += sum(n * p for n, p in zip(counts, price)) / 1e6
         else:
@@ -120,13 +122,28 @@ def self_check():
     return library().__version__
 
 
+NO_MONEY_429 = re.compile(r"credit balance|spend(?:ing)? (?:limit|cap)", re.I)    # others can be about too many requests
+NO_MONEY = re.compile(NO_MONEY_429.pattern + r"|billing|usage limits?", re.I)
+
+
+def _message(error):
+    """What the API said. Only to look at, never to print."""
+    body = error.body if isinstance(error.body, dict) else {}
+    inner = body.get("error")
+    return str((inner if isinstance(inner, dict) else body).get("message") or "")
+
+
 def why(error):
-    """Turns an exception of the library into Trouble. Goes by codes, because the texts can change."""
+    """Turns an exception of the library into Trouble. Goes by codes, because the texts can change.
+
+    Only running out of money is also looked for in the text: that can come as a plain error 400.
+    """
     anthropic = library()
     kind = "down"
     if isinstance(error, anthropic.APIStatusError):
         code, status, what = error.error_code or "", error.status_code, error.type or ""
-        if status == 402 or what == "billing_error" or code.endswith("spend_limit_reached"):
+        if status == 402 or what == "billing_error" or code.endswith("spend_limit_reached") or 400 <= status < 500 and \
+                (NO_MONEY_429 if status == 429 else NO_MONEY).search(_message(error)):
             kind = "credit"
         elif status in (401, 403) or what in ("authentication_error", "permission_error"):
             kind = "key"
@@ -208,7 +225,7 @@ def _call(parts, key, name, schema, system, box, stop):
     output, more = {"format": {"type": "json_schema", "schema": schema}}, {}
     if name in PRICES:    # an older model may not know these
         output["effort"] = EFFORT
-        if "haiku" not in name:
+        if name in NEW:
             more = {"betas": [FALLBACKS], "fallbacks": "default"}
     with client(key) as c:
         def once(more):

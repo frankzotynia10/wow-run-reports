@@ -190,7 +190,7 @@ class Claude:
                     raise
                 self.trouble = e
         if not key:
-            raise WriterError("it needs a Claude API key", "nokey")
+            raise WriterError("the app doesn't have a Claude API key", "nokey")
         cut = getattr(prompt, "cut", len(prompt))
         try:
             answer = api.ask((prompt[:cut], prompt[cut:]), key, config.get("claude_api_model", ""), schema, system, timeout,
