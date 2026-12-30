@@ -71,14 +71,15 @@ value cooldown: 10 minutes
 Challenging Roar forces nearby enemies to attack the bear for 6 seconds.
 
 ## bear-barkskin
-status: unconfirmed
-source: https://wowforeverguides.com/classes/druid/feral-tank
+status: confirmed
+source: tooltip
 checked: 2026-12-29
 spells: Barkskin
+value level: level 44
 value duration: 15 seconds
 value cooldown: 1 minute
 
-Barkskin cuts physical damage for 15 seconds and can be used in bear form. Not seen in our logs, so it may not be learned yet.
+Barkskin is learned at level 44 and can be used in bear form. It cuts physical damage for 15 seconds. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## bear-swipe
 status: confirmed
@@ -101,12 +102,12 @@ On a single target, stack Lacerate to 5, use Primal Bite whenever it is ready, a
 
 ## bear-faerie-fire
 status: confirmed
-source: https://wowforeverguides.com/classes/druid/feral-tank
+source: combat log
 checked: 2026-12-29
 spells: Faerie Fire
 value duration: 40 seconds
 
-Faerie Fire costs no rage, lowers armor and adds threat.
+Faerie Fire lasts 40 seconds. It lowers armor and adds threat.
 
 ## bear-cleave-facing
 status: unconfirmed

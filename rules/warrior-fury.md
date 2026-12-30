@@ -32,12 +32,12 @@ value cost: 10 rage
 Pummel interrupts a spell only while the enemy is casting it.
 
 ## fury-pummel-immune
-status: unconfirmed
+status: confirmed
 source: combat log
 checked: 2026-12-29
-spells: Pummel, Bloodbolt, Drench
+spells: Pummel, Bloodbolt
 
-Some enemy spells, such as Bloodbolt, may not be interruptible.
+Pummel does not stop Bloodbolt. It landed mid-cast on every try in our logs and the cast still finished on time. Save Pummel for spells it does stop, such as Frostbolt, Shadow Bolt and Curse of Blood.
 
 ## fury-spare-rage
 status: confirmed

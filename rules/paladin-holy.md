@@ -14,12 +14,13 @@ value holy-cost: 365 mana
 Flash of Light cost 70 mana and Holy Light cost 365 mana in our logs. Holy Light heals for much more per cast.
 
 ## holy-lay-on-hands
-status: unconfirmed
-source: https://wowforeverguides.com/classes/paladin/holy
+status: confirmed
+source: tooltip
 checked: 2026-12-29
 spells: Lay on Hands
+value mana-restored: 550 mana
 
-Lay on Hands may be a very large emergency heal on a long cooldown. The guides we read do not describe it for Forever, and it has never been cast in our logs.
+Lay on Hands heals a friendly target for the paladin's own maximum health and restores 550 of the target's mana. It drains all of the paladin's remaining mana, so it is a last resort for when the tank is about to die, not an opener.
 
 ## holy-divine-protection
 status: confirmed
