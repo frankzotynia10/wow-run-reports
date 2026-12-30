@@ -219,13 +219,13 @@ class Asking(unittest.TestCase):
 
     def test_settings_for_other_programs_are_ignored(self):
         """Another key or address on this computer must not be used, and must not get ours."""
-        other = {"ANTHROPIC_API_KEY": "sk-ant-api03-other", "ANTHROPIC_AUTH_TOKEN": "other", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
-                 "ANTHROPIC_PROFILE": "other", "ANTHROPIC_CUSTOM_HEADERS": "Authorization: Bearer other\nX-Api-Key: other"}
+        other = {"ANTHROPIC_API_KEY": "sk-ant-api03-stranger", "ANTHROPIC_AUTH_TOKEN": "stranger", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
+                 "ANTHROPIC_PROFILE": "stranger", "ANTHROPIC_CUSTOM_HEADERS": "Authorization: Bearer stranger\nX-Api-Key: stranger"}
         with mock.patch.dict(os.environ, other):
             self.assertEqual(self.ask(answer('{"a": 1}')), {"a": 1})
         headers = self.server.requests[0][1]
         self.assertIn(KEY, str(headers))
-        self.assertNotIn("other", str(headers))
+        self.assertNotIn("stranger", str(headers))
 
     def test_checking_the_key(self):
         self.server.replies = [(200, {"type": "model", "id": "claude-opus-5-6", "display_name": "x", "created_at": "2026-12-01T00:00:00Z"})]

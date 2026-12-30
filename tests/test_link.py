@@ -411,10 +411,15 @@ class Connection(WithBot):
 
     def test_the_connection_comes_back(self):
         self.connect()
+        states, real = [], self.bot.set_status
+
+        def record(state, *args, **more):    # it can be back within milliseconds, too fast to see from outside
+            states.append(state)
+            real(state, *args, **more)
+        self.bot.set_status = record
         self.discord.drop()
-        self.until(lambda: not self.bot.connected, "noticing it")
-        self.assertEqual(self.bot.status["state"], "lost")
-        self.until(lambda: self.bot.connected, "connecting again")
+        self.until(lambda: "lost" in states, "noticing it")
+        self.until(lambda: "connected" in states[states.index("lost"):] and self.bot.connected, "connecting again")
         self.assertEqual(self.told, [])
 
     def test_problems_are_not_retried(self):
