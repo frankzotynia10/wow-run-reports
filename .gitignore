@@ -1,0 +1,8 @@
+config.json
+data/
+out/
+*.lnk
+__pycache__/
+*.pyc
+WoWCombatLog*
+CLAUDE.md
