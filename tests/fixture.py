@@ -55,8 +55,8 @@ class Log:
         self.raw(t, "SWING_DAMAGE," + body)
         return self.raw(t, "SWING_DAMAGE_LANDED," + body) if landed else self
 
-    def hit(self, t, a, b, spell, amount, id=100, event="SPELL_DAMAGE"):
-        return self.raw(t, f'{event},{unit(a)},{unit(b)},{id},"{spell}",0x1,{adv(who=b[0])},{amount},{amount},-1,1,0,0,0,nil,nil,nil,ST')
+    def hit(self, t, a, b, spell, amount, id=100, event="SPELL_DAMAGE", hp=900):
+        return self.raw(t, f'{event},{unit(a)},{unit(b)},{id},"{spell}",0x1,{adv(who=b[0], hp=hp)},{amount},{amount},-1,1,0,0,0,nil,nil,nil,ST')
 
     def cast(self, t, a, spell, b=NOBODY, id=100, power=(1, 100, 1000, 0)):
         return self.raw(t, f'SPELL_CAST_SUCCESS,{unit(a)},{unit(b)},{id},"{spell}",0x1,{adv(who=a[0], power=power)}')
@@ -113,3 +113,105 @@ def dungeon():
     # A wipe on trash.
     log.swing(1800, mob(5), TANK, 900).die(1801, TANK).die(1810, HEAL).die(1830, HUNT)
     return log.leave(2000)
+
+
+# A raid of 20 made-up people: two tanks, four healers and the rest. name -> what they cast.
+RAIDERS = {
+    "Tharn": "Sunder Armor|Revenge|Shield Slam", "Mossback": "Swipe|Maul|Lacerate",
+    "Elira": "Greater Heal|Flash Heal|Renew", "Sunna": "Flash of Light|Holy Light", "Wendo": "Chain Heal|Healing Wave",
+    "Pip": "Rejuvenation|Regrowth|Healing Touch", "Rusk": "Whirlwind|Bloodthirst|Execute", "Odda": "Mortal Strike|Overpower|Slam",
+    "Vex": "Sinister Strike|Eviscerate|Slice and Dice", "Nim": "Backstab|Eviscerate|Rupture", "Corvin": "Auto Shot|Aimed Shot|Multi-Shot",
+    "Talla": "Auto Shot|Arcane Shot|Volley", "Quill": "Frostbolt|Cone of Cold", "Ember": "Fireball|Scorch|Fire Blast",
+    "Yara": "Arcane Missiles|Arcane Blast", "Morrow": "Shadow Bolt|Corruption|Curse of Agony", "Dusk": "Shadow Bolt|Immolate|Conflagrate",
+    "Hale": "Mind Blast|Mind Flay|Shadow Word: Pain", "Bram": "Judgement|Crusader Strike|Consecration", "Suli": "Stormstrike|Lightning Bolt|Lava Lash",
+}
+RAID = {name: (f"Player-1-{0xB0 + n:08X}", f"{name}-Testrealm-XX", "0x511" if n == 0 else "0x514") for n, name in enumerate(RAIDERS)}
+RAID_TANKS, RAID_HEALERS = list(RAIDERS)[:2], list(RAIDERS)[2:6]
+
+
+def raid(size=20):
+    """Kills the first boss, needs three tries for the second, wipes twice on the third."""
+    log = Log().enter(0, name="Test Citadel")
+    tanks, healers = ([RAID[n] for n in names] for names in (RAID_TANKS, RAID_HEALERS))
+
+    def fight(start, length, boss, died=(), killer="Cinder Wave", left=0.0):
+        for i in range(length):
+            t = start + i
+            for n, (name, spells) in enumerate(RAIDERS.items()):
+                who, spell = RAID[name], spells.split("|")[(i + n) % (spells.count("|") + 1)]
+                if i >= length - 25 and who in died:
+                    continue
+                if who in healers:
+                    to = tanks[i % 2] if (i + n) % 3 else RAID["Vex"]
+                    log.cast(t, who, spell, to, power=(0, max(80, 1000 - i * (2 + n % 3)), 1000, 50))
+                    log.heal(t + .1, who, to, spell, 380 + 20 * n, 40 * (n - 1))
+                else:
+                    log.cast(t, who, spell, boss).hit(t + .1, who, boss, spell, 90 + 13 * ((n * 7 + i) % 11) - 60 * (who in tanks),
+                                                       hp=round(1000 - 1000 * (1 - left) * (i + 1) / length))
+            log.swing(t + .2, boss, tanks[0], 420).swing(t + .3, mob(40, "Citadel Guard"), tanks[1], 260)
+            if i % 10 == 5:
+                log.start(t + .4, boss, "Doom Bolt").cast(t + .6, RAID["Vex"], "Kick", boss)
+                if i % 20 == 5:
+                    log.interrupt(t + .6, RAID["Vex"], boss, "Kick", "Doom Bolt")
+                else:
+                    log.cast(t + 1.9, boss, "Doom Bolt", tanks[0], id=700)
+        for n, who in enumerate(died):
+            t = start + length - 22 + n
+            log.hit(t, boss, who, killer if n % 4 else "Doom Bolt", 2400).die(t + .1, who)
+
+    def attempt(start, length, name, id, won, died=(), killer="Cinder Wave", left=0.0):
+        boss = mob(id, name)
+        log.pull(start, name, id, size, 1)
+        fight(start + 1, length - 2, boss, died, killer, left)
+        log.end(start + length, won, length * 1000, name, id, size)
+
+    everyone = list(RAID.values())
+    fight(20, 40, mob(30, "Citadel Guard"))
+    attempt(300, 150, "Warden Kolm", 61, True, everyone[8:9])
+    attempt(700, 95, "The Ashen Twins", 62, False, everyone[6:] + everyone[:6], left=.62)
+    attempt(1100, 170, "The Ashen Twins", 62, False, everyone[4:] + everyone[:4], "Melee", left=.17)
+    attempt(1600, 215, "The Ashen Twins", 62, True, everyone[10:13])
+    fight(2000, 30, mob(31, "Citadel Guard"), everyone[3:19], "Fire Breath")    # 16 of 20 on trash
+    attempt(2400, 80, "Lord Vael", 63, False, everyone[2:] + everyone[:2], "Shadow Flood", left=.71)
+    attempt(2800, 120, "Lord Vael", 63, False, everyone[5:] + everyone[:5], "Shadow Flood", left=.38)
+    return log.leave(3100)
+
+
+def raid_report(facts):
+    """Text that passes the checks, for the raid above."""
+    item = lambda text, **more: {"text": text, "basis": "log", "rules": [], **more}
+    late = [("Stay up longer", "There were {{%s.deaths}}. A potion or a cooldown kept for the end of a long attempt could prevent one.",
+             "Keep a potion for the end of a long attempt", "deaths", "lower"),
+            ("More of it on bosses", "The share of damage on bosses was {{%s.boss_share}}. Saving the strongest attacks for a boss would help there.",
+             "Save the strongest attacks for bosses", "boss_share", "higher"),
+            ("Take fewer hits", "{{%s.taken}} damage landed here. Moving out earlier would make it easier for the healers.",
+             "Move out earlier", "taken", "lower")]
+    players = []
+    for i, p in enumerate(facts["players"]):
+        k, n = p["key"], p["name"]
+        title, text, todo, metric, goal = late[i % 3]
+        if p["role"] == "tank":
+            did = f"{n} faced {{{{{k}.melee_share}}}} of the enemy swings and kept going through {{{{run.fight_minutes}}}} of fighting."
+        elif p["role"] == "healer":
+            did = f"{n} did {{{{{k}.healing_share}}}} of the healing, and {{{{{k}.heal_to_tanks}}}} of that went to the tanks."
+        else:
+            top = next(id for id in facts["facts"] if id.startswith(f"{k}.casts."))
+            did = f"{n} did {{{{{k}.share}}}} of the damage and kept the pace up in every fight, with {{{{{top}}}}} of the most used ability."
+        if p["role"] == "healer":
+            change = item(f"{{{{{k}.overheal}}}} of the healing was overhealing. A smaller heal, or a short wait, would save mana for the end.",
+                          title="Less overhealing", todo="Wait for damage before the next heal", metric=f"{k}.overheal", goal="lower")
+        else:
+            change = item(text % k, title=title, todo=todo, metric=f"{k}.{metric}", goal=goal)
+        players.append({"player": k, "opening": did, "working": [], "change": [change]})
+    bosses = []
+    for b in facts["bosses"]:
+        if b["wiped"]:
+            id = f"boss.{b['key']}"
+            bosses.append({"boss": b["key"], "opening": f"We made {{{{{id}.attempts}}}}. The first one lasted {{{{{id}.1.length}}}}.",
+                           "after": f"In the {{{{{id}.1.name}}}} the first to die were {{{{{id}.1.death_order}}}}. The last hits were {{{{{id}.1.killed_by}}}}.",
+                           "plan": [item(f"Agree on who heals whom before the pull. In the {{{{{id}.1.name}}}} there were {{{{{id}.1.deaths}}}}."),
+                                    item(f"Call out the hit that ended the {{{{{id}.2.name}}}}: {{{{{id}.2.killed_by}}}}.")]})
+    return {"summary": "We were inside for {{run.minutes}} and killed {{run.bosses_killed}} of the {{run.bosses_pulled:n}} we pulled. Warden Kolm "
+                       "died on the {{boss.warden-kolm.1.name}}. The Ashen Twins took {{boss.the-ashen-twins.attempts}}. "
+                       "Lord Vael is still standing, and our best attempt ended with {{boss.lord-vael.best}} of the health left.",
+            "since_last_time": "", "players": players, "bosses": bosses}

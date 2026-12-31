@@ -154,6 +154,9 @@ def events(detail):
             (", ".join(f"{count} {name}" for name, count in p["enemies"].items()) or "no enemies")
         died = [f"death.{i}" for i, d in enumerate(detail["deaths"], 1) if d["pull"] == n]
         out.append(first + (f", deaths: {' '.join(died)}" if died else ""))
+        if p.get("brief"):
+            out.append("(who did what in this pull was not kept)")
+            continue
         if p["enemy_casts"]:
             out.append("enemy casts: " + ", ".join(f"{name} {count}" for name, count in p["enemy_casts"].items()))
         for player in detail["players"]:

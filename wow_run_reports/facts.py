@@ -3,6 +3,7 @@
 compute(run) returns a JSON-friendly dict. facts["facts"] maps a stable id to
 {"text": what gets printed, "label": what it is, "num": value, "kind": count|share|seconds|amount|time|text}.
 """
+import math
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -19,8 +20,13 @@ MANA, RAGE = "0", "1"
 PHYSICAL = 0x1
 COMBAT_GAP = 6.0           # seconds without damage before a fight counts as over
 WIPE_GAP = 60.0            # seconds between deaths that still belong to one wipe
+RAID_WIPE = 0.7            # part of a raid that has to die for a wipe outside a boss fight; some always get away or left early
+RAID_TANK = 0.25           # a tank in a raid faces at least this part of the melee swings the busiest tank does
+RAID_HEALER = 0.2          # and a healer heals at least this part of what the best one does
+KILLING_BLOW = 10.0        # seconds before a death in which the last hit counts as what killed them
 DEFAULT_CAST = 3.0
 LOW_MANA = 0.2
+FIRST_DEATHS = 5           # names in the order of deaths of a raid
 NOT_CD = classes.NOT_COOLDOWNS + ("taunt", "sunder", "rend", "judgement", "hammer of wrath", "serpent sting", "charge",
                                   "intercept", "health", "elixir", "disrupt", "will to")
 
@@ -34,6 +40,11 @@ def number(n): return f"{int(round(n)):,}"
 def percent(x): return f"{100 * x:.0f}%" if x >= 0.0995 or x == 0 else f"{100 * x:.1f}%"
 def plural(n, one, many=None): return f"{number(n)} {one if n == 1 else many or one + 's'}"
 def clock(t): return t.strftime("%I:%M %p").lstrip("0")
+
+
+def minutes(seconds):
+    m, s = divmod(round(seconds), 60)
+    return f"{m} min {s} s" if m else f"{s} s"
 
 
 def ordinal(n):
@@ -183,6 +194,8 @@ class Analysis:
         self.heals = []                  # (ts, healer, target player, effective amount)
         self.group_damage = []           # (ts, amount)
         self._feign = {}
+        self._last_hit = {}              # player -> (ts, spell)
+        self.killed_by = {}              # (ts of the death, player key) -> spell
         visit = None
         for v, ts, local, e in logs.read_events(run, self.bad):
             if visit is not None and v is not visit:
@@ -243,6 +256,7 @@ class Analysis:
         elif k == "ENVIRONMENTAL_DAMAGE":
             if dst and e[5] == dst.guid:
                 dst.taken[e[28]] += int(e[29])
+                self._last_hit[dst] = ts, e[28]
         elif k in ("SWING_MISSED", "SPELL_MISSED", "RANGE_MISSED"):
             reason = e[9] if k == "SWING_MISSED" else e[12]
             if k == "SWING_MISSED" and src_enemy and dst:
@@ -288,6 +302,9 @@ class Analysis:
             if dst and e[5] == dst.guid:
                 if not fake and ts - self._feign.get(dst.guid, -99) > 2:
                     dst.deaths.append((ts, local))
+                    at, what = self._last_hit.get(dst, (-99, ""))
+                    if ts - at <= KILLING_BLOW:
+                        self.killed_by[ts, dst.key] = what
             else:
                 self.enemy_dead[e[5]] = ts
                 self._cast_ends(e[5], ts, "died")
@@ -320,6 +337,7 @@ class Analysis:
             if e[5] == dst.guid:
                 dst.taken[spell] += amount
                 self.hits.append((ts, dst, amount))
+                self._last_hit[dst] = ts, spell
             if k == "SWING_DAMAGE":
                 self.enemy_melee += 1
                 self.enemy_melee_hits += 1
@@ -401,7 +419,9 @@ class Analysis:
         damage = sum(p.total for p in self.players)
         healing = sum(sum(p.heal.values()) for p in self.players)
         self.tank = self.healer = None
-        if self.players:
+        if self.players and self.run.raid:
+            self._raid_roles()
+        elif self.players:
             t = max(self.players, key=lambda p: p.melee_faced)
             if t.melee_faced and t.melee_faced >= 0.4 * sum(p.melee_faced for p in self.players):
                 self.tank = t
@@ -419,6 +439,17 @@ class Analysis:
             p.cls, p.spec = classes.detect(p.casts, p.class_id, p.role == "tank", p.role == "healer")
         self._match_stops()
         self._find_wipes()
+
+    def _raid_roles(self):
+        """A raid has several tanks and healers, so there is no self.tank or self.healer, only roles."""
+        most = max(p.melee_faced for p in self.players)
+        best = max(sum(p.heal.values()) for p in self.players)
+        for p in self.players:
+            healed = sum(p.heal.values())
+            if most and p.melee_faced >= RAID_TANK * most:
+                p.role = "tank"
+            elif healed and healed >= RAID_HEALER * best and healed > 2 * p.total:
+                p.role = "healer"
 
     def _cast_window(self, row):
         lengths = self.cast_len.get(row[3])
@@ -476,11 +507,12 @@ class Analysis:
         for a in self.attempts:
             a["deaths"] = [(t, p) for t, p, _ in deaths if a["t0"] <= t <= a["t1"] + 5]
         self.trash_wipes = []
+        everyone = max(2, math.ceil(RAID_WIPE * len(self.players)) if self.run.raid else len(self.players))
         cluster = []
         for t, p, local in deaths + [(float("inf"), None, None)]:
             if cluster and t - cluster[-1][0] > WIPE_GAP:
                 outside = not any(a["t0"] <= cluster[0][0] <= a["t1"] + 5 for a in self.attempts)
-                if outside and len({c[1] for c in cluster}) == len(self.players) > 1:
+                if outside and len({c[1] for c in cluster}) >= everyone:
                     self.trash_wipes.append(cluster)
                 cluster = []
             cluster.append((t, p, local))
@@ -528,7 +560,7 @@ def compute(run, rules=None, analysis=None):
     killed = list(dict.fromkeys(x["name"] for x in a.attempts if x["won"]))
     pulled = list(dict.fromkeys(x["name"] for x in a.attempts))
 
-    put("run.minutes", plural(round(a.inside / 60), "minute"), "Time inside the dungeon", round(a.inside / 60, 2), "amount")
+    put("run.minutes", plural(round(a.inside / 60), "minute"), f"Time inside the {'raid' if run.raid else 'dungeon'}", round(a.inside / 60, 2), "amount")
     count("run.bosses_killed", len(killed), "Bosses killed", "boss", "bosses")
     count("run.bosses_pulled", len(pulled), "Bosses pulled", "boss", "bosses")
     count("run.boss_wipes", len(wipes), "Wipes on bosses", "wipe")
@@ -537,6 +569,10 @@ def compute(run, rules=None, analysis=None):
     count("run.deaths", len(a.deaths), "Player deaths", "death")
     amount("run.damage", total, "Damage by the group")
     count("run.players", len(a.players), "People in the group", "person", "people")
+    if run.raid:
+        amount("run.healing", sum(sum(p.heal.values()) for p in a.players), "Healing by the raid, without overhealing")
+        for role in ("tank", "healer"):
+            count(f"run.{role}s", sum(p.role == role for p in a.players), f"People who were a {role}", role)
     if a.fights:
         put("run.fight_minutes", plural(round(a.combat_seconds / 60), "minute"), "Time spent fighting",
             round(a.combat_seconds / 60, 2), "amount")
@@ -581,11 +617,13 @@ def compute(run, rules=None, analysis=None):
         "recorder": recorder.name if recorder else "", "tank": tank.key if tank else "",
         "healer": healer.key if healer else "", "players": players, "bosses": bosses,
         "unreadable_lines": a.bad[0], "names": sorted(a.names), "facts": facts, "more": more,
+        **({"raid": True} if run.raid else {}),
     }
 
 
 def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rules):
-    k, n = p.key, p.name
+    k, n, raid = p.key, p.name, a.run.raid
+    most = lambda dungeon, raids: raids if raid else dungeon    # shorter lists for a raid, because it has so many players
     own = p.total or 1
     for id, x, where in (("share", p.total / total, ""), ("boss_share", p.boss_damage / boss_total, " on bosses")):
         put(f"{k}.{id}", f"{100 * x:.1f}%", f"{n}: share of the group's damage{where}", round(x, 5), "share")
@@ -598,8 +636,8 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
     for (is_pet, spell), v in p.damage.items():
         by_spell["Pet " + spell if is_pet else spell] += v
     for i, (spell, v) in enumerate(by_spell.most_common()):
-        amount(f"{k}.damage.{slug(spell)}", v, f"{n}: {spell} damage", rest=i >= 10)
-        share(f"{k}.damage_share.{slug(spell)}", v / own, f"{n}: {spell} as part of {n}'s damage", rest=i >= 10)
+        amount(f"{k}.damage.{slug(spell)}", v, f"{n}: {spell} damage", rest=i >= most(10, 4))
+        share(f"{k}.damage_share.{slug(spell)}", v / own, f"{n}: {spell} as part of {n}'s damage", rest=i >= most(10, 4))
     casts = Counter(p.casts)
     base = lambda spell: spell.replace(" (Bear)", "")
     did = {base(s) for s in casts}
@@ -611,13 +649,13 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
     for i, (spell, v) in enumerate(casts.most_common()):
         # No casts of a lasting buff proves nothing, it can come from before the dungeon. Its uptime is listed below.
         if _castable(p, spell, v) and (v or not classes.lasting(spell, own=True)):
-            count(f"{k}.casts.{slug(spell)}", v, f"{n}: {spell} casts", "cast", rest=i >= 60)
+            count(f"{k}.casts.{slug(spell)}", v, f"{n}: {spell} casts", "cast", rest=i >= 60 or raid and i >= 12 and v > 0)
             if spell in classes.INTERRUPTS and spell not in a.kick_use[p]:
                 a.kick_use[p][spell]     # makes an entry with zeros
     for i, (spell, v) in enumerate(p.pet_casts.most_common()):
-        count(f"{k}.pet_casts.{slug(spell)}", v, f"{n}: pet {spell} casts", "cast", rest=i >= 6)
+        count(f"{k}.pet_casts.{slug(spell)}", v, f"{n}: pet {spell} casts", "cast", rest=i >= most(6, 2))
     for i, (spell, v) in enumerate(p.immune.most_common()):
-        count(f"{k}.immune.{slug(spell)}", v, f"{n}: {spell} on enemies immune to it", "time", rest=i >= 6)
+        count(f"{k}.immune.{slug(spell)}", v, f"{n}: {spell} on enemies immune to it", "time", rest=i >= most(6, 2))
     if p.avoided["PARRY"]:
         count(f"{k}.parried", p.avoided["PARRY"], f"{n}: attacks parried by enemies", "attack")
 
@@ -647,12 +685,17 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
         over = sum(p.over.values())
         amount(f"{k}.healing", healed, f"{n}: healing done, without overhealing")
         share(f"{k}.overheal", over / (healed + over), f"{n}: share of healing that was overhealing")
-        for spell, v in p.heal.most_common(5):
+        if raid:
+            share(f"{k}.healing_share", healed / sum(sum(q.heal.values()) for q in a.players), f"{n}: share of the raid's healing")
+        for spell, v in p.heal.most_common(most(5, 3)):
             if v:
                 share(f"{k}.heal_share.{slug(spell)}", v / healed, f"{n}: {spell} as part of {n}'s healing")
                 share(f"{k}.overheal.{slug(spell)}", p.over[spell] / (v + p.over[spell]), f"{n}: {spell} overhealing")
         if a.tank and a.tank is not p:
             share(f"{k}.heal_to_tank", p.heal_to[a.tank.key] / healed, f"{n}: share of healing that went to {a.tank.name}")
+        tanks = [q for q in a.players if q.role == "tank"]
+        if raid and tanks and p not in tanks:
+            share(f"{k}.heal_to_tanks", sum(p.heal_to[q.key] for q in tanks) / healed, f"{n}: share of healing that went to the tanks")
     if p.role == "healer" and p.mana:
         count(f"{k}.low_mana_casts", sum(m < LOW_MANA for _, m in p.mana), f"{n}: casts made with mana below {LOW_MANA:.0%}", "cast")
         put(f"{k}.low_mana", f"{LOW_MANA:.0%}", f"{n}: the mana level that counts as low")
@@ -660,19 +703,19 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
     if p.dispels:
         count(f"{k}.dispels", sum(p.dispels.values()), f"{n}: harmful effects removed", "effect")
         for i, (spell, v) in enumerate(p.dispels.most_common()):
-            count(f"{k}.dispels.{slug(spell)}", v, f"{n}: {spell} removed", "time", rest=i >= 6)
+            count(f"{k}.dispels.{slug(spell)}", v, f"{n}: {spell} removed", "time", rest=i >= most(6, 3))
 
     faced = sum(q.melee_faced for q in a.players)
     if faced:
         count(f"{k}.melee_faced", p.melee_faced, f"{n}: enemy melee swings aimed at {n}, hits and misses", "swing")
-        if p is a.tank:
+        if p is a.tank or raid and p is a.players[0]:    # once
             count("run.enemy_melee", faced, "Enemy melee swings aimed at players, hits and misses", "swing")
         share(f"{k}.melee_share", p.melee_faced / faced, f"{n}: share of enemy melee swings aimed at {n}")
     amount(f"{k}.taken", sum(p.taken.values()), f"{n}: damage taken")
     for i, (spell, v) in enumerate(p.taken.most_common()):
         rank = " (the biggest source)" if i == 0 else ""
         amount(f"{k}.taken.{slug(spell)}", v, f"{n}: damage taken from enemy {spell}{rank}",
-               rest=i >= 6 and "cleave" not in spell.lower())
+               rest=i >= most(6, 3) and "cleave" not in spell.lower())
     count(f"{k}.deaths", len(p.deaths), f"{n}: deaths", "death")
 
     if a.combat_seconds:
@@ -688,7 +731,7 @@ def _player_facts(a, p, total, boss_total, count, share, amount, secs, put, rule
         for i, (cast, x, kind, spell) in enumerate(sorted(rows, reverse=True)):
             what = f"{n}: {spell} was on {n}" if kind == "buff" else f"{n}: {spell} was on at least one enemy"
             share(f"{k}.uptime.{slug(spell)}" if kind == "buff" else f"{k}.debuff_uptime.{slug(spell)}", min(x, 1),
-                  f"{what}, share of fighting time", rest=not cast or (i >= 14 and spell not in never))
+                  f"{what}, share of fighting time", rest=not cast or (i >= most(14, 5) and spell not in never))
 
 
 def _sum(rows, i):
@@ -712,7 +755,10 @@ def _boss_facts(a, name, count, share, amount, secs, put):
         result = {True: "Kill", False: "Wipe", None: "Not finished"}[x["won"]]
         put(f"{id}.name", f"{ordinal(i)} attempt", f"{what}: how to refer to it")
         put(f"{id}.time", clock(x["local"]), f"{what}: start time", None, "time")
-        secs(f"{id}.length", x["length"], f"{what} ({result.lower()}): length")
+        if a.run.raid:
+            put(f"{id}.length", minutes(x["length"]), f"{what} ({result.lower()}): length", round(x["length"], 2), "seconds")
+        else:
+            secs(f"{id}.length", x["length"], f"{what} ({result.lower()}): length")
         row = {"label": f"{ordinal(i)} ({clock(x['local'])})", "result": result, "length": f"{x['length']:.0f} s"}
         if x["hp"] is not None and x["won"] is False:
             share(f"{id}.boss_health", x["hp"], f"{what}: boss health last seen")
@@ -732,8 +778,11 @@ def _boss_facts(a, name, count, share, amount, secs, put):
             if first:
                 secs(f"{id}.first_heal", first - t0, f"{what}: pull to {healer.name}'s first heal")
             row["first_heal"] = f"{first - t0:.0f} s in" if first else "None"
-        if x["deaths"]:
+        if a.run.raid:
+            _raid_attempt(a, x, id, what, row, count, put)
+        elif x["deaths"]:
             put(f"{id}.death_order", ", ".join(p.name for _, p in x["deaths"]), f"{what}: order of deaths")
+        if x["deaths"]:
             put(f"{id}.first_death", x["deaths"][0][1].name, f"{what}: first to die")
             secs(f"{id}.first_death_at", x["deaths"][0][0] - t0, f"{what}: pull to first death")
             if len(x["deaths"]) > 1:
@@ -743,7 +792,28 @@ def _boss_facts(a, name, count, share, amount, secs, put):
                 if mana:
                     share(f"{id}.healer_mana", mana[-1], f"{what}: {healer.name}'s mana at the last cast before the first death")
         out["attempts"].append(row)
+    if a.run.raid:
+        won = next((x for x in tries if x["won"]), None)
+        left = [x["hp"] for x in tries if x["won"] is False and x["hp"] is not None]
+        if left and not won:
+            share(f"boss.{b}.best", min(left), f"{name}: lowest boss health seen in a wipe")
+        out.update(kill_length=minutes(won["length"]) if won else "", best=percent(min(left)) if left and not won else "",
+                   deaths=sum(len(x["deaths"]) for x in tries))
     return out
+
+
+def _raid_attempt(a, x, id, what, row, count, put):
+    """One player's death says little in a raid. How many died, who went first and what killed them says more."""
+    dead = x["deaths"]
+    count(f"{id}.deaths", len(dead), f"{what}: player deaths", "death")
+    if dead:
+        put(f"{id}.death_order", ", ".join(p.name for _, p in dead[:FIRST_DEATHS]), f"{what}: the first to die, in order")
+        blows = Counter(a.killed_by[t, p.key] for t, p in dead if (t, p.key) in a.killed_by)
+        if blows:
+            put(f"{id}.killed_by", join(f"{s} ({v})" for s, v in blows.most_common(4)), f"{what}: last hits before the deaths, most common first")
+            row["killed_by"] = ", ".join(f"{s} ({v})" for s, v in blows.most_common(2))
+    row.update(length=minutes(x["length"]), deaths=str(len(dead)), first=", ".join(p.name for _, p in dead[:3]) or "Nobody",
+               health="" if x["won"] else "Unknown" if x["hp"] is None else percent(x["hp"]))
 
 
 def _castable(p, spell, casts):

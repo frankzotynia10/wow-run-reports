@@ -117,6 +117,38 @@ Answer with one JSON object that matches the schema and nothing else.
 """
 INSTRUCTIONS = INTRO + NUMBERS + MECHANICS + STYLE + WHAT
 
+RAID_INTRO = INTRO.replace("dungeon run", "raid").replace("the friends who played it", "the people who played it")
+RAID_WHAT = """\
+WHAT TO WRITE
+This is a raid with many players, so the review is about the raid as a whole and about its bosses. Each player gets a short note.
+- summary: four to six sentences. How long inside, which bosses died, where the wipes were, what stood out.
+- since_last_time: a few sentences on what changed, if the data has a previous run. Otherwise an empty string.
+  Quote old values with the prev. facts. The tables next to it are made by the program, so do not list everything.
+  Each fix from last time has a result. "Better" and "Worse": it clearly changed. "About the same": the change is
+  too small to mean something, so do not call it an improvement or a drop. "Still to do": it was not used in either run.
+  Go by these results, here and in the player notes. The group can have other players than last time.
+- bosses: one section for each boss under "bosses with wipes", or an empty list. This is the most important part.
+  - boss: its key. opening: what separated the attempts, such as how far each one got. after: what the deaths show, such as
+    who died first and what the last hits were.
+  - plan: two to four items for next time, for the raid or a role. Rules of any player in the group may be cited here.
+- players: one note for every player in the list, tanks first, then healers, then the others.
+  - player: the key from the list.
+  - opening: one sentence of at most 30 words on what this player did well or what stood out. Use a fact.
+  - working: always an empty list.
+  - change: exactly one item, the most useful one for this player.
+    - title: a few words. text: one or two short sentences on what the facts show and what to do about it.
+    - todo: the same fix as one short checklist line, without a full stop.
+    - metric: the id of one fact from this run (not prev.) that will show next time if the fix worked, or "".
+      For a buff or debuff that should stay up, use its uptime or debuff_uptime. For an interrupt, use no_cast (lower)
+      or on_cast (higher). For using something more or less often, use its casts. For taking less damage, use taken.
+      Most fixes have a fact that fits, also when they are a question. Use "" only when nothing comes close.
+    - goal: whether that number should be "lower" or "higher" next time.
+  Do not rank players or compare one with another. A low share of damage can come from a job the log does not show.
+
+Answer with one JSON object that matches the schema and nothing else.
+"""
+RAID_INSTRUCTIONS = RAID_INTRO + NUMBERS + MECHANICS + STYLE + RAID_WHAT
+
 
 class WriterError(Exception):
     """Safe to print and to post. kind: what is wrong with the Claude API, see api.Trouble, or "nokey"; or one of NO_LOGIN; or ""."""
@@ -251,7 +283,8 @@ def ask_claude(prompt, config, schema=SCHEMA, system=SYSTEM, timeout=TIMEOUT):
 
 def build_prompt(facts, rules, comparison):
     lines = lambda d: "\n".join(json.dumps([k, validate.shown(v), v["label"]], ensure_ascii=False) for k, v in d.items())
-    data = [f"Dungeon: {json.dumps(facts['dungeon'], ensure_ascii=False)}. Date: {facts['date']}.",
+    raid = facts.get("raid")
+    data = [f"{'Raid' if raid else 'Dungeon'}: {json.dumps(facts['dungeon'], ensure_ascii=False)}. Date: {facts['date']}.",
             "Players (key, name, class and role):"]
     data += [json.dumps([p["key"], p["name"], p["role_label"]], ensure_ascii=False) for p in facts["players"]]
     data.append("Bosses with wipes (key, name):")
@@ -265,15 +298,18 @@ def build_prompt(facts, rules, comparison):
                  for f in comparison["fixes"]] or ["none"]
     else:
         data.append("\nThere is no previous run.")
+    shared = {}    # in a raid many players have the same rules, so those are listed once
     for p in facts["players"]:
         rs = rules.get(p["key"], [])
-        data.append(f"\nRules for {p['key']}:" + ("" if rs else " none. Mechanics can only be questions."))
+        shared.setdefault(tuple(r["id"] for r in rs) if raid else p["key"], (rs, []))[1].append(p["key"])
+    for rs, keys in shared.values():
+        data.append(f"\nRules for {', '.join(keys)}:" + ("" if rs else " none. Mechanics can only be questions."))
         for r in rs:
             data.append(json.dumps({"id": r["id"], "status": r["status"], "spells": r["spells"], "values": r["values"],
                                     "text": r["text"]}, ensure_ascii=False))
     # Nothing in the data may look like the closing tag.
     body = "\n".join(data).replace("<", "‹").replace(">", "›")
-    return Prompt(f"{INSTRUCTIONS}\n<data>\n{body}\n</data>\n")
+    return Prompt(f"{RAID_INSTRUCTIONS if raid else INSTRUCTIONS}\n<data>\n{body}\n</data>\n")
 
 
 def again(prompt, answer, errors):

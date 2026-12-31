@@ -436,7 +436,7 @@ def make_client(discord, link):
         async def setup_hook(self):
             guild = discord.Object(int(link.hook["guild_id"]))
 
-            @self.tree.command(name="review", description="Review the latest dungeon run now", guild=guild)
+            @self.tree.command(name="review", description="Review the latest dungeon or raid run now", guild=guild)
             async def review(interaction):
                 here = interaction.channel
                 if bot.channel not in (interaction.channel_id, getattr(here, "parent_id", None)):

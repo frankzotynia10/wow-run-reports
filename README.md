@@ -1,8 +1,8 @@
 # WoW run reports
 
-Turns the combat log of a World of Warcraft: Forever dungeon run into a PDF review and posts it to Discord.
-It's a small Windows app that sits in the system tray on your gaming PC. Ten minutes after your group leaves the
-dungeon, it works out the numbers, has Claude write the text, makes the PDF and posts it. With the optional Discord bot,
+Turns the combat log of a World of Warcraft: Forever dungeon or raid into a PDF review and posts it to Discord.
+It's a small Windows app that sits in the system tray on your gaming PC. Ten minutes after your group is
+out, it works out the numbers, has Claude write the text, makes the PDF and posts it. With the optional Discord bot,
 your friends can ask questions about a run and correct the rules behind the advice.
 
 - The app calculates every number. Claude only writes the words around them, and a draft with a number it typed itself
@@ -26,7 +26,7 @@ signed in to your account.
 
 1. In the game, turn on Options > Network > Advanced Combat Logging.
 2. Install the [Chronicle Companion Forever](https://github.com/Emyrk/ChronicleCompanionForever) addon and let it log
-   dungeons. It starts and stops the combat log for you. Without an addon, type `/combatlog` when you enter; the log
+   dungeons and raids. It starts and stops the combat log for you. Without an addon, type `/combatlog` when you enter; the log
    stops when you log out.
 3. In Discord, open the channel's settings, go to Integrations > Webhooks, create a webhook and copy its URL.
 4. Download `WoW-run-reports-setup-<version>.exe` from the
@@ -45,7 +45,9 @@ There's nothing to do. The review shows up in Discord a few minutes after a run 
 - A run is over after 10 minutes outside, or when the log has been silent for 30 minutes, for example after a crash.
   If you go back in sooner, it counts as the same run unless you reset the dungeon. If you take a longer break inside
   and then pull another boss, you get a new review of the whole run.
-- Only runs with at least one boss pull are reviewed. Raids are skipped.
+- Only runs with at least one boss pull are reviewed. Bosses out in the world are skipped.
+- Raids get a layout of their own: the bosses and attempts first, then a table for the tanks, healers and damage, and a short
+  note with one fix for each player ([sample with made-up data](docs/raid-sample.pdf)). A raid is any boss pull for a group of more than five.
 
 ## The tray icon
 
@@ -214,10 +216,10 @@ credit or an unknown model, it's dropped right away.
 
 What stays on your PC, in `%LOCALAPPDATA%\WoW run reports`:
 
-- `data/history` has one file per dungeon with the facts and fixes of the latest run and the one before it. That's what
+- `data/history` has one file per dungeon or raid with the facts and fixes of the latest run and the one before it. That's what
   "since last time" compares with.
 - `data/runs` has the details of the last 20 reviewed runs, for questions: deaths, pulls, who cast what, the review text
-  and the ids of the Discord messages. Each file is about 150 KB. It never contains lines copied from the combat log.
+  and the ids of the Discord messages. Each file is about 150 KB, and larger for a raid. It never contains lines copied from the combat log.
 - `data/bot.json` has the ids of the messages the bot has handled, today's count, the last 50 rule changes people
   suggested and answers that still have to be posted.
 - `data/state.json` is the queue, and `data/wrr.log` is the log. The log never contains your webhook URL, bot token or

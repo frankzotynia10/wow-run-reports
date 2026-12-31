@@ -8,7 +8,7 @@ import urllib.error
 from unittest import mock
 
 from wow_run_reports import cli, config, discord, history, render, service, writer
-from tests.fixture import EPOCH, TANK, Log, dungeon, mob
+from tests.fixture import EPOCH, TANK, Log, dungeon, mob, raid, raid_report
 from tests.test_logs import Folder
 from tests.test_report import good
 
@@ -240,11 +240,25 @@ class Watcher(Folder):
         self.start()
         self.assertEqual(os.listdir(os.path.join(self.data, "work")), [waiting])
 
-    def test_no_boss_and_raids_are_skipped(self):
+    def test_no_boss_and_world_bosses_are_skipped(self):
         Log().enter(0).leave(100).save(self.dir, "010530_200000")
-        Log().enter(2000, zone=5).pull(2010, size=20, zone=5).leave(2100).save(self.dir, "010530_203320")
+        Log().leave(2000).pull(2010, size=40, zone=1).end(2050, True, 40000).leave(2100).save(self.dir, "010530_203320")
         self.at(9000)
         self.assertEqual((self.posts, self.service.state["queue"]), ([], []))
+
+    def test_raids_are_reviewed(self):
+        def ask(prompt, settings):
+            self.assertIn("This is a raid", prompt)
+            work, = os.listdir(os.path.join(self.data, "work"))
+            return raid_report(history.read_json(os.path.join(self.data, "work", work, "facts.json")))
+        self.service.ask = ask
+        raid().save(self.dir)
+        self.at(3500)
+        self.assertEqual(self.posts, [])
+        for t in (3800, 9000):
+            self.at(t)
+            self.assertEqual(self.posts, [("Test Citadel raid review, Jan 5: 2 bosses killed, 5 wipes.", "test-citadel-raid-review-jan-5.pdf")])
+        self.assertTrue(self.service.request_latest())
 
     def test_failure_is_told_once_and_the_run_is_kept(self):
         dungeon().save(self.dir)

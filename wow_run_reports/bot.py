@@ -31,7 +31,7 @@ LIMIT = 1900             # characters in one message
 FAILED = "I couldn't come up with an answer I trust, so I'd rather not guess. Try asking it another way."
 GONE = f"I don't have the details of that run. I only keep them for the last {details.KEEP} runs, starting with version 1.1.0."
 NO_RUNS = "I don't have any runs to look at yet. Once the next review is posted, ask away."
-HELP = "I can help with your dungeon runs. Ask me why someone died, what happened on a pull or who cast what. If a rule in a " \
+HELP = "I can help with your dungeon and raid runs. Ask me why someone died, what happened on a pull or who cast what. If a rule in a " \
        "review is wrong, tell me what it should be."
 FULL = "I've got a lot of questions waiting. Give me a few minutes, then ask again."
 PAUSED = "I'm paused right now. I'll answer when reviews are resumed."
@@ -585,7 +585,7 @@ class Bot:
             return "Got it. I'm finishing another review first, then I'll start on your latest run."
         what, name = self.review_result
         if what == "none":
-            return "I couldn't find a dungeon run in the combat logs."
+            return "I couldn't find a dungeon or raid run in the combat logs."
         if what == "waiting":
             return f"The review of your latest run, {name}, is already on its way."
         text = f"Reviewing your latest run, {name}. It'll be here in a few minutes."
