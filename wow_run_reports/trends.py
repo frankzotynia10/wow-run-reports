@@ -20,6 +20,7 @@ DAY = 86400
 WEEK = 7 * DAY
 RECENT = 30              # days that /stats looks back
 LOOK_BACK = 90           # days in which a fix still counts as given
+TABLE_RUNS = 5           # columns of the table in the review
 PLAYER_RUNS = 8          # runs in /stats for one player
 MOST_FIXES = 4           # lines in each list of fixes
 MOST_PLAYERS = 12        # rows in the table of /stats
@@ -295,6 +296,22 @@ def follow_ups(earlier, runs, player=None):
                             "then": history._show(first, a), "now": history._show(now, b), "since": first["short_date"],
                             "result": result})
     return out
+
+
+def table(archive, facts):
+    """For the review: the last runs of this dungeon or raid side by side, this one last. None with fewer than three,
+    because two are in 'Since last time' already."""
+    before = [r for r in archive.runs(until=facts["ended"]) if r["instance"] == facts["instance"] and r["run_id"] != facts["run_id"]]
+    runs = before[-(TABLE_RUNS - 1):] + [facts]
+    if len(runs) < 3:
+        return None
+    rows = list(history.GROUP_ROWS)
+    for p in facts["players"] if not facts.get("raid") else []:    # a raid has too many players for a row each
+        rows.append((f"{p['key']}.overheal", f"{p['name']}, overhealing") if p["role"] == "healer" else
+                    (f"{p['key']}.share", f"{p['name']}, share of damage"))
+    cell = lambda r, id: r["facts"][id]["text"] if id in r["facts"] else ""
+    return {"dates": [r["short_date"] for r in runs],
+            "rows": [[label, *(cell(r, id) for r in runs)] for id, label in rows if id in facts["facts"]]}
 
 
 def clean(text, most=160):

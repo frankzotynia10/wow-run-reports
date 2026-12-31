@@ -154,6 +154,8 @@ first review after you update to a version with run history. The few runs an old
   week without runs gets no message. Turn it off with `weekly_digest` in `config.json`.
 - **Fixes over time:** a fix is followed from the first review that gave it to the latest run of the same dungeon or
   raid. Different dungeons aren't compared with each other.
+- **In the review:** from the third run of a dungeon or raid, the review has a table with your last runs there side by
+  side, up to five.
 - **`/stats`** in Discord, or `wrr.exe stats` and `wrr.exe stats <name>` in a terminal.
 
 ### An external database

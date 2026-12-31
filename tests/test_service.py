@@ -133,6 +133,28 @@ class Watcher(Folder):
         self.at(2800)
         self.assertEqual((len(self.posts), len(trends.Archive(self.data).runs())), (2, 1))
 
+    def test_the_third_run_of_a_dungeon_shows_the_last_ones_side_by_side(self):
+        seen = []
+
+        def make_pdf(html, pdf, browser):
+            with open(html, encoding="utf-8") as f:
+                seen.append(f.read())
+            self.make_pdf(html, pdf, browser)
+        self.service.make_pdf = make_pdf
+        dungeon().save(self.dir)
+        self.at(2700)
+        first, = self.service.archive.runs()
+        for days in (-14, -7):    # two earlier weeks
+            self.service.archive.add({**first, "run_id": f"901-{days}", "ended": first["ended"] + days * 86400,
+                                      "short_date": f"Dec {29 + days // 7 * 7 - 7}"}, [])
+        self.assertNotIn("Your last", seen[0])
+        self.assertTrue(self.service.request_latest())
+        self.at(2800)
+        self.assertIn("<h2>Your last 3 runs of this dungeon</h2>", seen[1])
+        self.assertIn("<th>Dec 8</th><th>Dec 15</th><th>Jan 5</th>", seen[1])
+        self.assertIn("<td>Fenna, share of damage</td><td class=num>68.0%</td><td class=num>68.0%</td><td class=num>68.0%</td>", seen[1])
+        self.assertEqual(len(self.service.archive.runs()), 3)
+
     def test_a_history_that_cannot_be_written_does_not_stop_the_review(self):
         os.makedirs(os.path.join(self.data, "history.db"))    # a folder where the file should be
         dungeon().save(self.dir)

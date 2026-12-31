@@ -301,7 +301,7 @@ class Service:
         ask = functools.partial(claude, cancelled=self._report_waits) if from_discord(entry) else claude
         try:
             make_report(logs.Run.from_dict(entry["visits"]), self._work(entry), history.path(self.dir, entry["visits"][0]["instance"]),
-                        self.config, ask, self.make_pdf, self.rules_folder)
+                        self.config, ask, self.make_pdf, self.rules_folder, self.archive)
         except process.Interrupted:
             if not from_discord(entry) or self.stop_wanted():
                 raise
@@ -568,8 +568,10 @@ def from_discord(entry): return entry.get("by") == "discord"    # an entry from 
 def work_name(entry): return entry["id"] + ("-discord" if from_discord(entry) else "")
 
 
-def make_report(run, work, previous_file, config, ask, make_pdf=render.pdf, rules_folder=None):
-    """Fills the work folder. Steps that finished in an earlier try are not repeated."""
+def make_report(run, work, previous_file, config, ask, make_pdf=render.pdf, rules_folder=None, archive=None):
+    """Fills the work folder. Steps that finished in an earlier try are not repeated.
+
+    archive: all earlier runs, for the table of the last few. The writer never sees it."""
     os.makedirs(work, exist_ok=True)
     file = lambda name: os.path.join(work, name)
 
@@ -600,16 +602,23 @@ def make_report(run, work, previous_file, config, ask, make_pdf=render.pdf, rule
         comparison = history.compare(data, previous)
         by_player = {p["key"]: rules.for_spec(all_rules, p["class"], p["spec"]) for p in data["players"]}
         report = writer.write(data, by_player, comparison, config, ask, log.info)
-        history.write_json(file("report.json"), {"report": report, "comparison": comparison})
+        history.write_json(file("report.json"), {"report": report, "comparison": comparison, "trend": _trend(archive, data)})
         history.write_json(file("record.json"), history.record(data, report, previous))
     out = file(pdf_name(data))
     if not os.path.exists(out):
         done = read("report.json")
         with open(file("report.html"), "w", encoding="utf-8") as f:
-            f.write(render.html(data, done["report"], done["comparison"]))
+            f.write(render.html(data, done["report"], done["comparison"], done.get("trend")))
         make_pdf(file("report.html"), out + ".tmp.pdf", config["browser_path"])
         os.replace(out + ".tmp.pdf", out)
     return out
+
+
+def _trend(archive, data):
+    try:
+        return trends.table(archive, data) if archive else None
+    except Exception as e:    # the review does without
+        log.warning("run %s: no table of the last runs: %s", data["run_id"], describe(e))
 
 
 def plain(text):
