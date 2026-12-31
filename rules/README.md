@@ -25,9 +25,26 @@ of that class. If both exist, both are used.
 | File | Used for |
 | --- | --- |
 | `druid-bear.md` | Bear tanks |
-| `paladin-holy.md` | Holy paladins |
+| `druid-cat.md` | Cat druids |
+| `druid-balance.md` | Balance druids |
+| `druid-restoration.md` | Restoration druids |
 | `hunter.md` | Hunters of any spec |
+| `mage.md` | Mages of any spec |
+| `mage-fire.md`, `mage-frost.md`, `mage-arcane.md` | Fire, frost and arcane mages |
+| `paladin-holy.md` | Holy paladins |
+| `paladin-protection.md` | Paladin tanks |
+| `paladin-retribution.md` | Retribution paladins |
+| `priest.md` | Priests of any spec |
+| `priest-holy.md`, `priest-shadow.md` | Holy and shadow priests |
+| `rogue.md` | Rogues of any spec |
+| `shaman.md` | Shamans of any spec |
+| `shaman-restoration.md`, `shaman-enhancement.md`, `shaman-elemental.md` | Restoration, enhancement and elemental shamans |
+| `warlock.md` | Warlocks of any spec |
 | `warrior-fury.md` | Fury warriors |
+| `warrior-arms.md` | Arms warriors |
+| `warrior-protection.md` | Warrior tanks |
+
+The files added on 2026-12-30 were written from guides and not yet checked against our own logs. Each says so at the top.
 
 Specs the app can detect:
 
