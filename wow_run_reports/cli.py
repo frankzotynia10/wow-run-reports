@@ -154,9 +154,9 @@ def trial(settings, args):
     except OSError as e:
         say(f"The combat log could not be opened ({type(e).__name__}).")
         return 1
-    found = [r for r in logs.group_runs(visits, settings["outside_minutes"] * 60, settings["stale_minutes"] * 60) if not r.raid]
+    found = [r for r in logs.group_runs(visits, settings["outside_minutes"] * 60, settings["stale_minutes"] * 60) if not r.world_boss]
     if not found:
-        say("No dungeon runs found.")
+        say("No dungeon or raid runs found.")
         return 1
     out = os.path.abspath(args.out or os.path.join(config.HOME, "out"))
     os.makedirs(out, exist_ok=True)
@@ -305,7 +305,7 @@ def main(argv=None):
         argv = sys.argv[1:]
         if not argv and config.FROZEN and os.path.basename(sys.executable).lower() == desktop.APP.lower():    # a double click
             argv = ["tray"]
-    parser = argparse.ArgumentParser(prog="wrr", description="Dungeon run reviews from World of Warcraft combat logs.")
+    parser = argparse.ArgumentParser(prog="wrr", description="Dungeon and raid reviews from World of Warcraft combat logs.")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
     sub.add_parser("tray", help="wait for finished runs and post their reviews, with an icon near the clock")

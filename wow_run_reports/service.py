@@ -160,8 +160,8 @@ class Service:
                 continue
             if not run.finished(self.now(), self.outside, self.stale):
                 break    # later runs wait their turn, so 'since' never jumps over this one
-            if run.raid:
-                log.info("skipped a raid in %s", run.name)
+            if run.world_boss:
+                log.info("skipped a world boss")
             elif not run.encounters:
                 log.info("skipped a visit to %s without a boss pull", run.name)
             elif self.state["reviewed"].get(run.id, -1) >= run.encounters:
@@ -188,14 +188,14 @@ class Service:
         self._note("queued", entry)
         log.info("queued run %s (%s)%s", run.id, run.name, ", asked for in Discord" if by == "discord" else "")
 
-    def _latest(self): return next((r for r in reversed(self.runs(everything=True)) if not r.raid), None)
+    def _latest(self): return next((r for r in reversed(self.runs(everything=True)) if not r.world_boss), None)
 
     def request_latest(self):
         """The button. Returns False if there is nothing to review."""
         run = self._latest()
         if not run:
-            log.info("run-now: no dungeon run found")
-            self.toast("No dungeon runs found in your combat logs.")
+            log.info("run-now: no run found")
+            self.toast("No dungeon or raid runs found in your combat logs.")
             return False
         self.enqueue(run, by_hand=True)
         self.save()

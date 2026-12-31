@@ -1,4 +1,4 @@
-"""The one facts file kept per dungeon, and the comparison with it."""
+"""The one facts file kept per dungeon or raid, and the comparison with it."""
 import json
 import os
 import re
@@ -98,7 +98,7 @@ def compare(facts, previous):
         return None
     now, old = facts["facts"], previous["facts"]
     rows = [[label, old[id]["text"], now[id]["text"]] for id, label in GROUP_ROWS if id in old and id in now]
-    for p in facts["players"]:
+    for p in facts["players"] if not facts.get("raid") else []:    # a raid has too many players for a row each
         both = [(f"{p['key']}.share", f"{p['name']}, share of damage")]
         if p["role"] == "healer":
             both = [(f"{p['key']}.overheal", f"{p['name']}, overhealing")]
@@ -135,6 +135,6 @@ def _prev_facts(facts, previous):
                     and f["kind"] in ("count", "share") and max(f["num"], old["num"]) >= (10 if f["kind"] == "count" else 0.05):
                 x, y = _rate(previous, old), _rate(facts, f)
                 changes.append((abs(y - x) / max(x, y, 1e-9), id, old))
-        for _, id, old in sorted(changes, key=lambda c: -c[0])[:10]:
+        for _, id, old in sorted(changes, key=lambda c: -c[0])[:3 if facts.get("raid") else 10]:
             out["prev." + id] = old
     return {k: {**v, "label": "Last time: " + v["label"] if k != "prev.date" else v["label"]} for k, v in out.items()}

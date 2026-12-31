@@ -62,6 +62,8 @@ def vocabulary(facts, rules):
         for r in rs:
             names.update(r["spells"])
             texts.append(r["text"])
+    if facts.get("raid"):
+        texts.append("raid raiders")
     words = {w.lower().replace("’", "'") for t in list(names) + texts for w in WORD.findall(t)}
     names = {n for n in names if len(re.findall(r"[^\W\d_]", n)) > 2 and not (NUMBER_WORD.fullmatch(n))}
     return sorted(names, key=len, reverse=True), words
@@ -275,7 +277,8 @@ class Checker:
         self.errors = []
         if not isinstance(report, dict):
             return ["the answer is not a JSON object"]
-        self.text(report.get("summary"), "summary", limit=900)
+        raid = self.data.get("raid")
+        self.text(report.get("summary"), "summary", limit=1200 if raid else 900)
         self.text(report.get("since_last_time", ""), "since_last_time", limit=700, empty=not self.has_previous)
         if not self.has_previous and report.get("since_last_time"):
             self.errors.append("since_last_time: must be empty, there is no previous run")
@@ -296,9 +299,9 @@ class Checker:
                 continue
             allowed = self.rules.get(k, [])
             self.text(p.get("opening"), f"{k}.opening", limit=400)
-            for i, item in enumerate(self._list(p.get("working"), f"{k}.working", 2, 6), 1):
+            for i, item in enumerate(self._list(p.get("working"), f"{k}.working", *((0, 0) if raid else (2, 6))), 1):
                 self._item(item, f"{k}.working[{i}]", allowed, [("text", 350)])
-            for i, item in enumerate(self._list(p.get("change"), f"{k}.change", 1, 4), 1):
+            for i, item in enumerate(self._list(p.get("change"), f"{k}.change", 1, 1 if raid else 4), 1):
                 where = f"{k}.change[{i}]"
                 self._item(item, where, allowed, [("title", 90), ("text", 550), ("todo", 90)])
                 if isinstance(item, dict):

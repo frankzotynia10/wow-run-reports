@@ -195,7 +195,7 @@ try {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($button)
     Assert ($link.TargetPath -eq "$app\WoWRunReports.exe" -and $link.Arguments -eq 'run-now') 'the old button opens the installed program'
     Start-Process $button
-    Wait-Until { (Get-LogCount 'run-now: no dungeon run found') -eq 1 } 'and that looks for the latest run'
+    Wait-Until { (Get-LogCount 'run-now: no run found') -eq 1 } 'and that looks for the latest run'
     Assert (-not (Select-String -Path "$clone\data\wrr.log" -SimpleMatch -Pattern 'run-now')) 'the old program does not'
     Uninstall
     Remove-Item $user -Recurse -Force

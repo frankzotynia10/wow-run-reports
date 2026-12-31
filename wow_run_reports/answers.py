@@ -260,7 +260,7 @@ def build_prompt(detail, checker, question, name, context=()):
     """context: (name, text) of the messages before this one in the thread."""
     show = lambda x: json.dumps(x, ensure_ascii=False)
     tidy = lambda t, most: LINK.sub("(link)", " ".join(t.split()))[:most]
-    data = [f"Dungeon: {detail['dungeon']}. Date: {detail['date']}.", "Players (key, name, class and role):"]
+    data = [f"{'Raid' if detail.get('raid') else 'Dungeon'}: {detail['dungeon']}. Date: {detail['date']}.", "Players (key, name, class and role):"]
     data += [f"{p['key']}, {p['name']}, {p['role_label']}" for p in detail["players"]]
     data.append("\nFacts\n" + compact.facts({**detail["facts"], **detail["more"]}, detail))
     if detail.get("previous"):

@@ -17,6 +17,7 @@ from .facts import DAMAGE, HEALS, clock, number, ordinal, percent, plural, slug
 log = logging.getLogger("wrr")
 BEFORE = 15.0         # seconds before a death that are kept
 MOST_EVENTS = 60      # for one death
+RAID_EVENTS = 12      # the same in a raid, where many more people die
 KEEP = 20             # runs
 FLOW = ("damage", "healing", "taken")
 SHORT = 3.0           # seconds; what is left of a fight around a boss attempt and is shorter than this is not a pull
@@ -125,6 +126,7 @@ def compute(run, a, data):
     start = run.visits[0].t0
     local = lambda ts: clock(a.first[1] + timedelta(seconds=ts - a.first[0]))
     pulls = _pulls(a, start, local)
+    most = RAID_EVENTS if run.raid else MOST_EVENTS
     deaths = []
     for ts, p, _ in a.deaths:
         rows = a.last_moments.get((p.key, ts), [])
@@ -134,10 +136,10 @@ def compute(run, a, data):
                 by[r[2], r[3]][0] += r[4]
                 by[r[2], r[3]][1] += 1
         kept = rows
-        if len(kept) > MOST_EVENTS:    # what they pressed matters less than what hit them
-            spare = len(kept) - MOST_EVENTS
+        if len(kept) > most:    # what they pressed matters less than what hit them
+            spare = len(kept) - most
             kept = [r for i, r in enumerate(rows) if r[1] != "cast" or sum(x[1] == "cast" for x in rows[:i]) >= spare]
-            kept = kept[-MOST_EVENTS:]
+            kept = kept[-most:]
         deaths.append({
             "player": p.key, "time": local(ts), "at": round(ts - start, 1),
             "pull": next((i for i, x in enumerate(pulls, 1) if x["at"] - 1 <= ts - start <= x["at"] + x["length"] + 10), 0),
@@ -146,10 +148,12 @@ def compute(run, a, data):
             "events": [[round(ts - r[0], 1), *r[1:]] for r in kept]})
     for i, pull in enumerate(pulls, 1):
         pull["deaths"] = sum(d["pull"] == i for d in deaths)
+        if run.raid and not pull["boss"]:    # who did what on trash would be most of the file, and of each question's price
+            pull.update(brief=True, casts={}, uses=[], stops=[], enemy_casts={}, **{k: {} for k in FLOW if k in pull})
     keep = ("run_id", "instance", "dungeon", "date", "short_date", "started", "ended", "players", "bosses", "tank", "healer",
             "names", "facts", "more")
     names = set(data["names"]) | {r[i] for d in deaths for r in d["events"] for i in (2, 3) if r[i]}
-    return {"version": 1, **{k: data[k] for k in keep}, "names": sorted(names),
+    return {"version": 1, **{k: data[k] for k in keep}, **({"raid": True} if run.raid else {}), "names": sorted(names),
             "report": None, "previous": None, "deaths": deaths, "pulls": pulls, "channel": 0, "messages": [], "threads": []}
 
 

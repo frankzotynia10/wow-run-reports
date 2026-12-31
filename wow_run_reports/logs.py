@@ -1,4 +1,4 @@
-"""Reading combat log files and finding dungeon runs in them.
+"""Reading combat log files and finding dungeon and raid runs in them.
 
 Log files are only ever opened for reading.
 """
@@ -12,6 +12,7 @@ LOG_NAME = re.compile(r"^WoWCombatLog-(\d{6})_(\d{6})\.txt$", re.I)
 STAMP = re.compile(r"^(\d+/\d+/\d{4} \d+:\d\d:\d\d(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?$")
 # Difficulty ids the game uses for raids. Group size above five also means a raid.
 RAID_DIFFICULTIES = {3, 4, 5, 6, 7, 9, 14, 15, 16, 17, 18, 33, 148, 151, 175, 176, 193, 194}
+CONTINENTS = {0, 1}    # a boss out in the world has the id of its continent
 MARKERS = (b"  ZONE_CHANGE,", b"  ENCOUNTER_START,", b"  COMBAT_LOG_VERSION,")
 
 
@@ -74,6 +75,8 @@ class Run:
     def encounters(self): return sum(v.encounters for v in self.visits)
     @property
     def raid(self): return any(v.raid for v in self.visits)
+    @property
+    def world_boss(self): return self.raid and self.instance in CONTINENTS
 
     def finished(self, now, outside, stale):
         # The extra minute covers the game writing a re-entry to disk a little late.
