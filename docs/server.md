@@ -110,6 +110,30 @@ folder every 15 seconds. The Discord webhook, tokens and database address are on
   newest log always stays, because `/review` needs it.
 - The original on your gaming PC is never touched.
 
+## Updates by themselves
+
+`scripts/deploy.sh` keeps the server on the latest release. It needs no git: it looks up the latest release, and only if
+that is new it downloads it over the folder, builds the image and restarts. `.env`, `config/` and `logs/` stay. It also
+starts the app again if it isn't running. The first time, it makes `.env` with a database password and stops until you
+have filled in the rest.
+
+Run it from whatever schedules things for you, once an hour is plenty:
+
+```
+/path/to/wow-run-reports/scripts/deploy.sh
+```
+
+The last line is `DEPLOYED v1.2.3`, `UNCHANGED v1.2.3`, `NEEDS_SETUP ...` or `FAILED ...`, and a line `CHANGED` before
+it means that this is news since the last run.
+
+To set a server up from nothing, without git:
+
+```
+mkdir -p /path/to/wow-run-reports && cd /path/to/wow-run-reports
+curl -fsSL https://github.com/frankzotynia10/wow-run-reports/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1
+scripts/deploy.sh
+```
+
 ## Day to day
 
 | To | Run |
@@ -117,7 +141,7 @@ folder every 15 seconds. The Discord webhook, tokens and database address are on
 | See what it's doing | `docker compose logs -f wow-run-reports` |
 | Check the setup | `docker compose exec wow-run-reports wrr doctor` |
 | See the numbers | `docker compose exec wow-run-reports wrr stats` |
-| Update | `git pull && docker compose up -d --build` |
+| Update | `scripts/deploy.sh`, or `git pull && docker compose up -d --build` |
 | Change your own rules | Put files in `config/rules`. See [Your own rules](../README.md#your-own-rules). |
 
 Other settings from the [table in the README](../README.md#settings) go in `config/config.json`, or in the environment
