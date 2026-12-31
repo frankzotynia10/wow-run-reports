@@ -146,8 +146,8 @@ the checks, it tells you it couldn't find a reliable answer instead of guessing.
 
 ## Run history
 
-The app keeps the facts of every run it reviews in `data/history.db`, a SQLite file on your PC. Runs are kept from the
-first review after you update to a version with run history. The few runs an older version still had are taken over.
+The app keeps the facts of every run it reviews. Runs are kept from the first review after you update to a version with
+run history. The few runs an older version still had are taken over.
 
 - **Weekly digest:** on Monday at 9 in the morning, or the next time the app runs after that, it posts a short message
   about last week: runs, bosses killed, wipes, deaths, the week before for comparison, and which fixes are working. A
@@ -158,10 +158,11 @@ first review after you update to a version with run history. The few runs an old
   side, up to five.
 - **`/stats`** in Discord, or `wrr.exe stats` and `wrr.exe stats <name>` in a terminal.
 
-### An external database
+### Where it's kept
 
-To use the runs somewhere else, such as a dashboard or your own tools, enter a PostgreSQL address in Settings under
-"External database":
+Without a database in Settings, the history is `data/history.db`, a SQLite file on your PC.
+
+To keep it in PostgreSQL instead, enter the address in Settings under "Database":
 
 ```
 postgresql://user:password@host:5432/database
@@ -170,9 +171,10 @@ postgresql://user:password@host:5432/database
 Add `?sslmode=require` for an encrypted connection, or `?sslmode=verify-full` to check the server's certificate as well.
 The user needs the right to create tables in that database.
 
-The app copies every run to it, older ones included, and keeps doing so after each review. The file on your PC stays the
-one the app reads, so reviews, the digest and `/stats` work when the server is down. Runs that couldn't be copied wait
-and are sent later. If you change the address, the new database gets all runs again.
+The history then lives only in that database, and no `history.db` is written. Reviews never wait for it: if the server
+can't be reached when a review is posted, the run is put in `data/history-waiting` and sent once the server is back.
+While it's away, `/stats` says so and the digest waits. Runs aren't moved from one place to the other when you change
+the setting.
 
 | Table | What's in it |
 | --- | --- |
@@ -181,7 +183,7 @@ and are sent later. If you change the address, the new database gets all runs ag
 | `wow_facts` | Every number of a run: `id` such as `run.wipes` or `<player key>.deaths`, `num`, `kind`, `text` as shown in the review, `label`. Rows with `rest` = 1 are the ends of long lists. |
 | `wow_fixes` | The fixes a review gave: `player`, `fix`, the `metric` it is measured by and the `goal` (higher or lower). |
 
-`history.db` has the same tables without the `wow_` prefix.
+The tables are the same in both, so a dashboard or your own tools can read either one.
 
 ## Your own rules
 
@@ -196,7 +198,7 @@ Corrections you approve in Discord are saved in the same folder.
 
 Right-click the tray icon and choose Settings for the ones you're likely to change. All of them are in
 `%LOCALAPPDATA%\WoW run reports\config.json`. If you edit that file, quit the app and start it again. Don't share it: it
-holds your webhook URL, bot token, API key and the password of your external database.
+holds your webhook URL, bot token, API key and the password of your database.
 
 | Setting | In the window | Meaning |
 | --- | --- | --- |
@@ -212,7 +214,7 @@ holds your webhook URL, bot token, API key and the password of your external dat
 | `claude_path`, `browser_path` | | Only needed if the app can't find Claude Code or your browser. |
 | `data_dir` | | Where the app keeps its data. Blank means the `data` folder next to `config.json`. |
 | `weekly_digest` | | `true` or `false`: post the [weekly digest](#run-history). The default is `true`. |
-| `database_url` | External database | A PostgreSQL database that gets a copy of every run. See [An external database](#an-external-database). |
+| `database_url` | Database | A PostgreSQL database for the run history. Blank keeps it in a file on your PC. See [Where it's kept](#where-its-kept). |
 
 You can also turn "Start when I sign in to Windows" on or off in the window. Windows stores that setting, so it isn't in the file.
 
@@ -230,7 +232,7 @@ The SHA-256 catches a damaged download. It can't protect you if someone tampers 
 ## Troubleshooting
 
 Run this in a terminal. It checks Claude Code, the API key, the browser, the log folder, the webhook setting, the bot, the run
-history, the external database and the rules:
+history and the rules:
 
 ```
 & "$env:LOCALAPPDATA\Programs\WoW run reports\wrr.exe" doctor
@@ -263,7 +265,8 @@ What stays on your PC, in `%LOCALAPPDATA%\WoW run reports`:
 
 - `data/history` has one file per dungeon or raid with the facts and fixes of the latest run and the one before it. That's what
   "since last time" compares with.
-- `data/history.db` has the facts and fixes of every reviewed run, with character names. See [Run history](#run-history).
+- `data/history.db` has the facts and fixes of every reviewed run, with character names, unless you set a database. See
+  [Run history](#run-history).
 - `data/runs` has the details of the last 20 reviewed runs, for questions: deaths, pulls, who cast what, the review text
   and the ids of the Discord messages. Each file is about 150 KB, and larger for a raid. It never contains lines copied from the combat log.
 - `data/bot.json` has the ids of the messages the bot has handled, today's count, the last 50 rule changes people
@@ -280,7 +283,7 @@ What's sent out:
   asking and the last few messages in the thread.
 - **To Discord:** the review as a PDF, short comments when a review fails, and what the bot says: answers, suggested
   rule changes, replies to `/review` and `/stats`, and the weekly digest.
-- **To your external database, if you set one:** the facts and fixes of every run, with character names.
+- **To your database, if you set one:** the facts and fixes of every run, with character names.
 - **To GitHub:** only the daily update check. It says nothing about you or your PC.
 
 Combat logs never leave your PC.

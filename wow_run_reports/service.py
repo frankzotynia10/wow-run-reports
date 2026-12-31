@@ -17,7 +17,7 @@ RETRY_LATER = (3600, 7200, 14400, 28800, 86400)
 POLL = 15                              # seconds between looks at the log folder
 LOOKS, LOOKING = 4, 2700               # tries and seconds to find a report that the bot may have posted, before the webhook posts it
 DAY = 86400
-MIRROR_AGAIN = (300, 900, 3600)        # waits after the external database could not be reached
+HISTORY_AGAIN = (300, 900, 3600)       # waits after the database could not be reached
 LOGIN_AGAIN = {"missing": "To use your Claude login again, reinstall Claude Code.",
                "signedout": "To use your Claude login again, open a terminal and run: claude auth login",
                "used": "Reviews go back to your Claude login once the limit resets."}
@@ -60,8 +60,8 @@ class Gate:
 
 class Service:
     def __init__(self, config, now=time.time, post=discord.post, ask=None, make_pdf=render.pdf, toast=None,
-                 rules_folder=None, sleep=time.sleep, gate=None, mirror=None):
-        """ask: stands in for writer.Claude in tests. mirror: stands in for the external database."""
+                 rules_folder=None, sleep=time.sleep, gate=None, archive=None):
+        """ask: stands in for writer.Claude in tests. archive: stands in for the history of all runs."""
         self.sleep = sleep
         self.gate = gate or Gate()
         self.stopping = threading.Event()    # for a thread in this process; other processes use stop.request
@@ -72,9 +72,9 @@ class Service:
         self.login_trouble = ""              # why the last report needed the API key
         self.bot = None                      # posts the reports if it is set up and connected; see bot.py
         self.store = details.Store(self.dir)
-        self.archive = trends.Archive(self.dir)    # every run, for the weekly digest and /stats
-        self.mirror = self._make_mirror(mirror)
-        self.mirror_try, self.mirror_fails, self.digest_try = 0, 0, 0
+        # Every run, for the weekly digest and /stats: in the database of the settings, or in a file here.
+        self.archive = archive or trends.Archive(self.dir, config["database_url"])
+        self.history_try, self.history_fails, self.digest_try = 0, 0, 0
         self.outside, self.stale = config["outside_minutes"] * 60, config["stale_minutes"] * 60
         self.scans = {}
         self.next_look = 0                   # when to look for finished runs again
@@ -82,14 +82,6 @@ class Service:
         self.state_file = os.path.join(self.dir, "state.json")
         self.state = self._load_state()
         self._sweep()
-
-    def _make_mirror(self, mirror):
-        if mirror or not self.config["database_url"]:
-            return mirror
-        try:
-            return trends.Mirror(self.config["database_url"])
-        except ValueError as e:    # safe to print
-            log.warning("history: %s", e)
 
     # state: since = everything that ended before this has been handled
     #        reviewed = run id -> boss pulls in it when its review was posted
@@ -394,31 +386,25 @@ class Service:
     def _keep_run(self, entry, record):
         """For the digest and /stats. Like the details: the review is out, so nothing here may get in the way."""
         try:
-            self.archive.add(history.read_json(os.path.join(self._work(entry), "facts.json")), record["fixes"])
-            self.mirror_try = 0
+            if not self.archive.add(history.read_json(os.path.join(self._work(entry), "facts.json")), record["fixes"]):
+                log.warning("run %s: the database can't be reached; the run is kept here and sent later", entry["id"])
         except Exception as e:
             log.warning("run %s: it could not be added to the history: %s", entry["id"], describe(e))
 
-    def copy_out(self):
-        """Sends the runs that the external database does not have yet. It can be away for days: they wait here."""
-        if not self.mirror or self.now() < self.mirror_try:
+    def send_waiting(self):
+        """Runs that the database did not take when they were reviewed. It can be away for days: they wait in files here."""
+        if self.now() < self.history_try:
             return
         try:
-            while True:
-                runs = self.archive.waiting(self.mirror.target)
-                if not runs:
-                    break
-                self.mirror.push(runs)
-                self.archive.sent(runs)
-                log.info("history: %d run%s copied to the external database", len(runs), "" if len(runs) == 1 else "s")
-            self.mirror_fails = 0
-            self.mirror_try = self.now() + MIRROR_AGAIN[-1]    # nothing is waiting until a run is added
-        except Exception as e:    # its text could hold the address of the database
-            self.mirror_try = self.now() + MIRROR_AGAIN[min(self.mirror_fails, len(MIRROR_AGAIN) - 1)]
-            if not self.mirror_fails:
-                log.warning("history: the external database could not be used (%s); the runs are kept here and sent later",
-                            describe(e))
-            self.mirror_fails += 1
+            sent = self.archive.send_waiting()
+            if sent:
+                log.info("history: %d run%s that waited went to the database", sent, "" if sent == 1 else "s")
+            self.history_fails = 0
+        except Exception as e:
+            self.history_try = self.now() + HISTORY_AGAIN[min(self.history_fails, len(HISTORY_AGAIN) - 1)]
+            if not self.history_fails:
+                log.warning("history: the database still can't be used (%s)", e if isinstance(e, trends.Unreachable) else describe(e))
+            self.history_fails += 1
 
     def digest(self):
         """Once a week, on Monday morning or as soon after as the app runs: what last week looked like."""
@@ -437,7 +423,8 @@ class Service:
                 log.info("posted the weekly digest")
         except Exception as e:
             self.digest_try = self.now() + 3600
-            return log.warning("the weekly digest could not be posted: %s", e if isinstance(e, discord.DiscordError) else describe(e))
+            safe = isinstance(e, (discord.DiscordError, trends.Unreachable))
+            return log.warning("the weekly digest could not be posted: %s", e if safe else describe(e))
         self.state["digest"] = end
         self.save()
 
@@ -544,7 +531,7 @@ class Service:
                     if from_bot:
                         self.request_from_discord()
                     self.work_queue()
-                    self.copy_out()
+                    self.send_waiting()
                     self.digest()
                     self.trouble = ""
                 except Exception as e:    # a full disk or a locked file must not end the watcher

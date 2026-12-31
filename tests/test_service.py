@@ -85,7 +85,7 @@ class Watcher(Folder):
         settings = {**config.DEFAULTS, "log_dir": self.dir, "data_dir": self.data, "discord_webhook_url": URL}
         self.service = service.Service(settings, now=lambda: self.clock, post=self.post, ask=self.ask, make_pdf=self.make_pdf,
                                        toast=self.toasts.append, rules_folder=self.dir, sleep=self.sleeps.append,
-                                       mirror=getattr(self, "mirror", None))
+                                       archive=self.archive() if hasattr(self, "archive") else None)
 
     def post(self, url, text, file=None):
         if self.discord_error:
@@ -205,37 +205,51 @@ class Watcher(Folder):
         self.service.digest()
         self.assertEqual(len(self.posts), 2)
 
-    def test_the_external_database_gets_every_run_once_it_can_be_reached(self):
+    def test_with_a_database_every_run_gets_there_once_it_can_be_reached(self):
         from tests.test_trends import URL as DATABASE, FakePostgres
         server = FakePostgres()
         server.file, server.down = os.path.join(self.dir, "server.db"), True
-        self.mirror = trends.Mirror(DATABASE, server)
+        self.archive = lambda: trends.Archive(self.data, DATABASE, server)
         self.start()
         dungeon().save(self.dir)
         with self.assertLogs("wrr", "WARNING") as logged:
             self.at(2700)
-            self.service.copy_out()
-            self.service.copy_out()
-        self.assertEqual(len(self.posts), 1)
-        self.assertEqual(len(server.asked), 1)    # not at every look
-        self.assertEqual(len(logged.output), 1)
-        self.assertIn("OSError", logged.output[0])
-        self.assertNotIn("secret", logged.output[0])
+            self.service.send_waiting()
+            self.service.send_waiting()
+        self.assertEqual(len(self.posts), 1)    # the review does not wait for the database
+        self.assertEqual(self.service.state["queue"], [])
+        self.assertEqual(len(server.asked), 3)    # the table of the last runs, the run itself, and one more try: not at every look
+        for line in logged.output:
+            self.assertNotIn("secret", line)
+            self.assertNotIn("db.example", line)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "history.db")))
+        server.down = False
+        self.start()    # the run that waits survives a restart
+        self.service.send_waiting()
+        self.assertEqual([r[2] for r in server.rows("wow_runs")], ["Test Cavern"])
+        self.service.digest()
+        self.clock = trends.week_end(self.clock + 7 * 86400) + 10 * 3600
+        self.service.digest()
+        self.assertIn("1 run and 0.5 hours inside", self.posts[1][0])
+
+    def test_the_digest_waits_for_the_database(self):
+        from tests.test_trends import URL as DATABASE, FakePostgres
+        server = FakePostgres()
+        server.file = os.path.join(self.dir, "server.db")
+        self.archive = lambda: trends.Archive(self.data, DATABASE, server)
+        self.start()
+        dungeon().save(self.dir)
+        self.at(2700)
+        self.service.digest()
+        self.clock = trends.week_end(self.clock + 7 * 86400) + 10 * 3600
+        server.down = True
+        with self.assertLogs("wrr", "WARNING") as logged:
+            self.service.digest()
         self.assertNotIn("db.example", logged.output[0])
         server.down = False
-        self.clock += 301
-        self.service.copy_out()
-        self.assertEqual([r[2] for r in server.rows("wow_runs")], ["Test Cavern"])
-        self.service.copy_out()
-        self.clock += 301
-        self.service.copy_out()
-        self.assertEqual(len(server.asked), 2)
-
-    def test_a_database_address_that_cannot_be_used(self):
-        self.service.config["database_url"] = "postgresql://wow:secret-word@db.example"
-        with self.assertLogs("wrr", "WARNING") as logged:
-            self.assertIsNone(self.service._make_mirror(None))
-        self.assertNotIn("secret", logged.output[0])
+        self.clock += 3601
+        self.service.digest()
+        self.assertEqual(len(self.posts), 2)
 
     def test_old_runs_are_left_alone_on_first_start(self):
         dungeon().save(self.dir)

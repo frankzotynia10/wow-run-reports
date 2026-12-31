@@ -90,7 +90,7 @@ class WithBot(Home):
         self.detail = details.compute(self.run_, analysis, self.facts)
         self.clock, self.paused, self.replies, self.prompts, self.told = EPOCH + 5000, False, [GOOD_ANSWER], [], []
         self.gate, self.next_id, self.requested = service.Gate(), 7000, []
-        self.config_ = {"discord_bot_token": TOKEN, "discord_webhook_url": "https://discord.com/api/webhooks/1/very-secret",
+        self.config_ = {"database_url": "", "discord_bot_token": TOKEN, "discord_webhook_url": "https://discord.com/api/webhooks/1/very-secret",
                         "claude_api_key": KEY, "bot_questions_per_day": 30, "claude_model": ""}
         self.log = []
         handler = logging.Handler()

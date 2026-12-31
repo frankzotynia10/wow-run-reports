@@ -569,9 +569,9 @@ class Bot:
     def stats(self, player=""):
         """Numbers over many runs. They come from the history, not from Claude, so this needs no API key and counts for nothing."""
         try:
-            return trends.stats(trends.Archive(self.folder), self.now(), player)
+            return trends.stats(trends.Archive(self.folder, self.config["database_url"]), self.now(), player)
         except Exception as e:
-            log.warning("bot: /stats failed: %s", _where(e))
+            log.warning("bot: /stats failed: %s", e if isinstance(e, trends.Unreachable) else _where(e))
             return "I couldn't read the run history just now. Try again in a minute."
 
     # /review

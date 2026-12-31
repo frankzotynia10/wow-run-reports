@@ -34,7 +34,7 @@ class Connection:
     def __init__(self, file): self.db = sqlite3.connect(file)
     def cursor(self): return self
     def execute(self, sql, args=()): self.found = self.db.execute(sql.replace("%s", "?"), args)
-    def fetchone(self): return self.found.fetchone()
+    def fetchall(self): return self.found.fetchall()
     def commit(self): self.db.commit()
     def close(self): self.db.close()
 
@@ -173,12 +173,12 @@ class Numbers(Runs):
         self.assertLess(len(trends.stats(self.archive, self.first["ended"] + 5 * DAY)), 1901)
 
 
-class Mirror(Runs):
+class Postgres(Runs):
     def setUp(self):
         super().setUp()
         self.server = FakePostgres()
         self.server.file = os.path.join(self.dir, "server.db")
-        self.mirror = trends.Mirror(URL, self.server)
+        self.archive = trends.Archive(self.data, URL, self.server)
 
     def test_the_address(self):
         self.assertEqual(trends.parse_url(URL), {"user": "wow", "password": "secret-word", "host": "db.example", "port": 5433,
@@ -192,37 +192,47 @@ class Mirror(Runs):
                 trends.parse_url(bad)
             self.assertNotIn("secret", str(e.exception))
 
-    def test_every_run_is_copied_once(self):
-        self.archive.add(self.first, [self.fix])
-        self.archive.add(self.later(3), [])
-        runs = self.archive.waiting(self.mirror.target)
-        self.assertEqual(len(runs), 2)
-        self.mirror.push(runs)
-        self.archive.sent(runs)
+    def test_the_runs_live_in_the_database_and_nowhere_else(self):
+        self.assertTrue(self.archive.add(self.first, [self.fix]))
+        self.assertTrue(self.archive.add(self.later(3, shots=3), []))
         self.assertEqual(self.server.asked[0], trends.parse_url(URL))
+        self.assertEqual(os.listdir(self.data) if os.path.isdir(self.data) else [], [])    # no file of our own
         self.assertEqual([r[0] for r in self.server.rows("wow_runs")], ["3-later", self.first["run_id"]])
         self.assertEqual(len(self.server.rows("wow_facts")), 2 * (len(self.first["facts"]) + len(self.first["more"])))
-        self.assertEqual(self.server.rows("wow_fixes"), [(self.first["run_id"], *self.fix.values())])
-        self.assertEqual(len(self.server.rows("wow_players")), 6)
-        self.assertEqual(self.archive.waiting(self.mirror.target), [])
-        self.assertEqual(self.mirror.check(), 2)
+        self.assertEqual(self.server.rows("wow_fixes"), [(self.first["run_id"], 0, *self.fix.values())])
+        other = trends.Archive(self.data, URL, self.server)    # after a restart, or on another machine
+        self.assertEqual(other.count(), 2)
+        self.assertEqual(other.runs()[0]["facts"], self.first["facts"])
+        self.assertIn("Fixes that are working", trends.stats(other, self.first["ended"] + 5 * DAY))
 
-    def test_a_run_that_is_reviewed_again_is_copied_again(self):
-        self.archive.add(self.first, [self.fix])
-        runs = self.archive.waiting(self.mirror.target)
-        self.mirror.push(runs)
-        self.archive.sent(runs)
-        self.archive.add(self.first, [])
-        runs = self.archive.waiting(self.mirror.target)
-        self.mirror.push(runs)
-        self.assertEqual((len(self.server.rows("wow_runs")), self.server.rows("wow_fixes")), (1, []))
+    def test_a_run_waits_while_the_database_is_away(self):
+        self.server.down = True
+        self.assertFalse(self.archive.add(self.first, [self.fix]))
+        self.assertFalse(self.archive.add(self.later(3), []))
+        for use in (self.archive.count, self.archive.runs, self.archive.send_waiting):
+            with self.assertRaises(trends.Unreachable) as e:
+                use()
+            self.assertEqual(str(e.exception), "OSError")    # nothing of the address
+        self.assertEqual(len(os.listdir(os.path.join(self.data, "history-waiting"))), 2)
+        self.server.down = False
+        self.assertEqual(trends.Archive(self.data, URL, self.server).send_waiting(), 2)
+        self.assertEqual(self.archive.send_waiting(), 0)
+        old, new = self.archive.runs()
+        self.assertEqual((old["facts"], old["more"], old["fixes"], new["run_id"]), (self.first["facts"], self.first["more"], [self.fix], "3-later"))
+        self.assertEqual(os.listdir(os.path.join(self.data, "history-waiting")), [])
 
-    def test_another_database_gets_everything(self):
-        self.archive.add(self.first, [])
-        self.archive.sent(self.archive.waiting(self.mirror.target))
-        self.assertEqual(self.archive.waiting(self.mirror.target), [])
-        other = trends.Mirror(URL.replace("5433", "5434"), self.server)
-        self.assertEqual(len(self.archive.waiting(other.target)), 1)
+    def test_a_broken_waiting_file_is_dropped(self):
+        os.makedirs(os.path.join(self.data, "history-waiting"))
+        with open(os.path.join(self.data, "history-waiting", "x.json"), "w") as f:
+            f.write("{")
+        with self.assertLogs("wrr", "WARNING"):
+            self.assertEqual(self.archive.send_waiting(), 1)
+        self.assertEqual((self.archive.count(), os.listdir(os.path.join(self.data, "history-waiting"))), (0, []))
+
+    def test_the_file_of_someone_without_a_database_fails_loudly(self):
+        os.makedirs(os.path.join(self.data, "history.db"))    # a folder where the file should be
+        with self.assertRaises(trends.Unreachable):
+            trends.Archive(self.data).add(self.first, [])
 
     def test_settings(self):
         with self.assertRaises(config.ConfigError) as e:

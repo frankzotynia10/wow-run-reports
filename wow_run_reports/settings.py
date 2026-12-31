@@ -166,8 +166,8 @@ def window(smoke=False, tell=""):
            "Create one at platform.claude.com and set a spend limit there.")
     field(11, "Bot model", api_model, "The Claude model for questions in Discord. Sonnet costs about half as much as Opus.")
     field(13, "Review model", model, "The Claude model for reviews. Leave blank for the default, or type opus, sonnet or haiku.")
-    hidden(15, "External database", database, "database_url", "Optional. Every run is always kept on this PC. To also copy "
-           "them to a PostgreSQL database, enter postgresql://user:password@host:5432/database")
+    hidden(15, "Database", database, "database_url", "Optional. Where the history of all runs is kept. Blank keeps it in a "
+           "file on this PC. For PostgreSQL: postgresql://user:password@host:5432/database")
     if config.FROZEN:
         ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=17, column=1, sticky="w")
     ttk.Label(frame, textvariable=message, wraplength=440).grid(row=18, column=0, columnspan=3, sticky="w", pady=10)

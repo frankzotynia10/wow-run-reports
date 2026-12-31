@@ -1,10 +1,9 @@
-"""Every reviewed run, kept in one SQLite file, and what many runs together show: the weekly digest and /stats.
+"""Every reviewed run, kept in a database, and what many runs together show: the weekly digest and /stats.
 
-history.py keeps only the latest run of a dungeon and the one before it, for the review. This keeps them all. Nothing here
-asks Claude: every number comes straight from the stored facts, and a fix is followed up the way the review does it.
+history.py keeps only the latest run of a dungeon and the one before it, for the review. This keeps them all, in SQLite or
+in PostgreSQL. Nothing here asks Claude: every number comes straight from the stored facts, and a fix is followed up the way the review does it.
 """
 import contextlib
-import hashlib
 import logging
 import os
 import re
@@ -27,139 +26,172 @@ MOST_PLAYERS = 12        # rows in the table of /stats
 LIMIT = 1900             # characters in one Discord message
 POST_HOUR = 9            # the digest is due on Monday at this hour, local time
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-SCHEMA = """
-create table runs (run_id text primary key, instance integer, dungeon text, raid integer, started real, ended real,
-                   date text, short_date text, mirrored integer default 0);
-create table meta (key text primary key, value text);
-create table players (run_id text, key text, name text, class text, spec text, role text, primary key (run_id, key));
-create table facts (run_id text, id text, num real, kind text, text text, label text, rest integer,
-                    primary key (run_id, id));
-create table fixes (run_id text, player text, fix text, metric text, goal text);
-create index runs_ended on runs (ended);
-create index facts_id on facts (id);
-"""
-# The same tables in an external PostgreSQL database, under names that can share a database with other things.
 TABLES = ("wow_runs", "wow_players", "wow_facts", "wow_fixes")
-MIRROR_SCHEMA = (
+# The same in SQLite and PostgreSQL. The names can share a database with other things.
+SCHEMA = (
     "create table if not exists wow_runs (run_id text primary key, instance integer, dungeon text, raid integer, "
     "started double precision, ended double precision, date text, short_date text)",
-    "create table if not exists wow_players (run_id text, key text, name text, class text, spec text, role text, "
+    "create table if not exists wow_players (run_id text, n integer, key text, name text, class text, spec text, role text, "
     "primary key (run_id, key))",
     "create table if not exists wow_facts (run_id text, id text, num double precision, kind text, text text, label text, "
     "rest integer, primary key (run_id, id))",
-    "create table if not exists wow_fixes (run_id text, player text, fix text, metric text, goal text)",
+    "create table if not exists wow_fixes (run_id text, n integer, player text, fix text, metric text, goal text)",
+    "create table if not exists wow_meta (key text primary key, value text)",
     "create index if not exists wow_runs_ended on wow_runs (ended)",
     "create index if not exists wow_facts_id on wow_facts (id)",
     "create index if not exists wow_fixes_run on wow_fixes (run_id)",
 )
 ROWS = 200               # in one insert
 CONNECT = 15             # seconds
+FOREVER = 1e18
 BAD_URL = "database_url must look like postgresql://user:password@host:5432/database"
 NO_RUNS = "I don't have any runs on record yet. They're kept from the first review after this update."
 
 
-class Archive:
-    """One connection per call, so the watcher and the bot can both use it from their own threads."""
+class Unreachable(Exception):
+    """The database can't be used right now. Safe to print: it only names the kind of the error, never the address."""
 
-    def __init__(self, data_dir):
+
+class Archive:
+    """Where the runs are kept: a PostgreSQL database if the settings name one, or else a SQLite file in the data folder.
+
+    With PostgreSQL nothing is kept here but the runs it did not take yet, as small files that are sent later.
+    One connection per call, so the watcher and the bot can both use it from their own threads.
+    """
+
+    def __init__(self, data_dir, url="", connect=None):
+        self.dir, self.old = data_dir, os.path.join(data_dir, "history")
         self.file = os.path.join(data_dir, "history.db")
-        self.old = os.path.join(data_dir, "history")
+        self.waiting = os.path.join(data_dir, "history-waiting")
+        self.server = parse_url(url) if url else None
+        self.connect = connect or _connect
         self.checked = False
 
     @contextlib.contextmanager
     def _open(self):
-        os.makedirs(os.path.dirname(self.file), exist_ok=True)
-        db = sqlite3.connect(self.file, timeout=30)
         try:
-            with db:    # one transaction
-                if not self.checked:
-                    if not db.execute("pragma user_version").fetchone()[0]:
-                        db.executescript(SCHEMA)
-                        db.execute("pragma user_version = 1")
-                        self._adopt(db)
-                    self.checked = True
-                yield db
-        finally:
-            db.close()
+            if self.server:
+                db = self.connect(**self.server)
+            else:
+                os.makedirs(self.dir, exist_ok=True)
+                db = sqlite3.connect(self.file, timeout=30)
+        except Exception as e:    # its text could hold the address
+            raise Unreachable(type(e).__name__) from None
+        try:
+            cursor = db.cursor()
+            mark = "%s" if self.server else "?"
 
-    def _adopt(self, db):
+            def ask(sql, args=()):
+                cursor.execute(sql.replace("%s", mark), tuple(args))
+                return cursor.fetchall() if sql.startswith("select") else []
+            try:
+                if not self.checked:
+                    for statement in SCHEMA:
+                        ask(statement)
+                    if not ask("select value from wow_meta where key = 'adopted'"):
+                        ask("insert into wow_meta values ('adopted', '1')")
+                        self._adopt(ask)
+                yield ask
+                db.commit()
+                self.checked = True
+            except (OSError, sqlite3.Error) as e:
+                raise Unreachable(type(e).__name__) from None
+            except Exception as e:
+                if type(e).__module__.split(".")[0] != "pg8000":
+                    raise
+                raise Unreachable(type(e).__name__) from None
+        finally:
+            with contextlib.suppress(Exception):
+                db.close()
+
+    def _adopt(self, ask):
         """The first time: the runs that history.py still has."""
         for name in sorted(os.listdir(self.old)) if os.path.isdir(self.old) else []:
             try:
                 stored = history.read_json(os.path.join(self.old, name))
                 for record in (stored.get("prior"), stored):
                     if record and record.get("facts") and record.get("players"):
-                        self._put(db, _from_record(record, int(name.split(".")[0])), record.get("fixes") or [])
+                        _put(ask, _from_record(record, int(name.split(".")[0])), record.get("fixes") or [])
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
                 log.warning("history: an older run could not be taken over (%s)", type(e).__name__)
 
-    @staticmethod
-    def _put(db, data, fixes):
-        id = data["run_id"]
-        for table in ("runs", "players", "facts", "fixes"):
-            db.execute(f"delete from {table} where run_id = ?", (id,))    # the same run can be reviewed again
-        db.execute("insert into runs values (?, ?, ?, ?, ?, ?, ?, ?, 0)", _run_row(data))
-        db.executemany("insert into players values (?, ?, ?, ?, ?, ?)", _player_rows(data))
-        db.executemany("insert into facts values (?, ?, ?, ?, ?, ?, ?)", _fact_rows(data))
-        db.executemany("insert into fixes values (?, ?, ?, ?, ?)", _fix_rows(id, fixes))
-
     def add(self, data, fixes):
-        """data: the facts of a run, as facts.compute() made them. fixes: as history.record() lists them."""
-        with self._open() as db:
-            self._put(db, data, fixes)
+        """data: the facts of a run, as facts.compute() made them. fixes: as history.record() lists them.
 
-    def runs(self, since=0, until=float("inf")):
+        Returns False if the database could not take it. The run then waits in a file until send_waiting() gets it there.
+        """
+        try:
+            with self._open() as ask:
+                _put(ask, data, fixes)
+            return True
+        except Unreachable:
+            if not self.server:
+                raise
+            keep = {k: data[k] for k in ("run_id", "instance", "dungeon", "started", "ended", "date", "short_date", "players",
+                                         "facts", "more")}
+            history.write_json(os.path.join(self.waiting, f"{facts_slug(data['run_id'])}.json"),
+                               {"data": {**keep, "raid": bool(data.get("raid"))}, "fixes": fixes}, indent=0)
+            return False
+
+    def send_waiting(self):
+        """Returns how many runs went to the database now. Raises Unreachable if it still can't be used."""
+        names = sorted(os.listdir(self.waiting)) if os.path.isdir(self.waiting) else []
+        for name in names:
+            file = os.path.join(self.waiting, name)
+            try:
+                kept = history.read_json(file)
+                data, fixes = kept["data"], kept["fixes"]
+            except (OSError, ValueError, KeyError, TypeError):
+                log.warning("history: a run that was waiting could not be read and is dropped")
+                os.remove(file)
+                continue
+            with self._open() as ask:
+                _put(ask, data, fixes)
+            os.remove(file)
+        return len(names)
+
+    def count(self):
+        with self._open() as ask:
+            return ask("select count(*) from wow_runs")[0][0]
+
+    def runs(self, since=0, until=FOREVER):
         """The runs that ended in that time, oldest first, in the shape history.py works with."""
-        with self._open() as db:
-            return self._load(db, "ended >= ? and ended < ?", (since, until))
-
-    @staticmethod
-    def _load(db, where, args=()):
-        runs = {r[0]: {"run_id": r[0], "instance": r[1], "dungeon": r[2], "raid": bool(r[3]), "started": r[4], "ended": r[5],
-                       "date": r[6], "short_date": r[7], "players": [], "facts": {}, "more": {}, "fixes": []}
-                for r in db.execute(f"select * from runs where {where} order by ended, run_id", args)}
-        inside = f"run_id in (select run_id from runs where {where})"
-        for id, *p in db.execute(f"select * from players where {inside} order by rowid", args):
-            runs[id]["players"].append(dict(zip(("key", "name", "class", "spec", "role"), p)))
-        for id, k, num, kind, text, label, rest in db.execute(f"select * from facts where {inside}", args):
-            if num is not None and kind == "count" and num == int(num):
-                num = int(num)
-            runs[id]["more" if rest else "facts"][k] = {"text": text, "label": label, "num": num, "kind": kind}
-        for id, *f in db.execute(f"select * from fixes where {inside} order by rowid", args):
-            runs[id]["fixes"].append(dict(zip(("player", "fix", "metric", "goal"), f)))
+        with self._open() as ask:
+            runs = {r[0]: {"run_id": r[0], "instance": r[1], "dungeon": r[2], "raid": bool(r[3]), "started": r[4], "ended": r[5],
+                           "date": r[6], "short_date": r[7], "players": [], "facts": {}, "more": {}, "fixes": []}
+                    for r in ask("select * from wow_runs where ended >= %s and ended < %s order by ended, run_id", (since, until))}
+            inside = "run_id in (select run_id from wow_runs where ended >= %s and ended < %s)"
+            for id, _, *p in ask(f"select * from wow_players where {inside} order by n", (since, until)):
+                runs[id]["players"].append(dict(zip(("key", "name", "class", "spec", "role"), p)))
+            for id, k, num, kind, text, label, rest in ask(f"select * from wow_facts where {inside}", (since, until)):
+                if num is not None and kind == "count" and num == int(num):
+                    num = int(num)
+                runs[id]["more" if rest else "facts"][k] = {"text": text, "label": label, "num": num, "kind": kind}
+            for id, _, *f in ask(f"select * from wow_fixes where {inside} order by n", (since, until)):
+                runs[id]["fixes"].append(dict(zip(("player", "fix", "metric", "goal"), f)))
         return list(runs.values())
 
-    # the copy in an external database
 
-    def waiting(self, target, most=20):
-        """Runs that the external database does not have yet. target: which database that is; a new one gets them all."""
-        with self._open() as db:
-            if db.execute("select value from meta where key = 'mirror'").fetchone() != (target,):
-                db.execute("update runs set mirrored = 0")
-                db.execute("insert or replace into meta values ('mirror', ?)", (target,))
-            return self._load(db, f"mirrored = 0 and run_id in (select run_id from runs where mirrored = 0 "
-                                  f"order by ended limit {int(most)})")
-
-    def sent(self, runs):
-        with self._open() as db:
-            db.executemany("update runs set mirrored = 1 where run_id = ?", [(r["run_id"],) for r in runs])
+def facts_slug(run_id): return re.sub(r"[^\w-]", "_", str(run_id))[:80]
 
 
-def _run_row(data):
-    return (data["run_id"], int(data["instance"]), data["dungeon"], int(bool(data.get("raid"))), data["started"], data["ended"],
-            data["date"], data["short_date"])
-
-
-def _player_rows(data):
-    return [(data["run_id"], p["key"], p["name"], p["class"], p["spec"], p.get("role") or "damage") for p in data["players"]]
-
-
-def _fact_rows(data):
-    return [(data["run_id"], k, f["num"], f["kind"], f["text"], f["label"], rest)
-            for rest, group in ((0, data["facts"]), (1, data.get("more") or {})) for k, f in group.items()]
-
-
-def _fix_rows(id, fixes): return [(id, f["player"], f["fix"], f["metric"], f["goal"]) for f in fixes]
+def _put(ask, data, fixes):
+    id = data["run_id"]
+    for table in TABLES:
+        ask(f"delete from {table} where run_id = %s", (id,))    # the same run can be reviewed again
+    tables = (
+        ("wow_runs", [(id, int(data["instance"]), data["dungeon"], int(bool(data.get("raid"))), data["started"], data["ended"],
+                       data["date"], data["short_date"])]),
+        ("wow_players", [(id, n, p["key"], p["name"], p["class"], p["spec"], p.get("role") or "damage")
+                         for n, p in enumerate(data["players"])]),
+        ("wow_facts", [(id, k, f["num"], f["kind"], f["text"], f["label"], rest)
+                       for rest, group in ((0, data["facts"]), (1, data.get("more") or {})) for k, f in group.items()]),
+        ("wow_fixes", [(id, n, f["player"], f["fix"], f["metric"], f["goal"]) for n, f in enumerate(fixes)]))
+    for table, rows in tables:
+        for i in range(0, len(rows), ROWS):
+            part = rows[i:i + ROWS]
+            one = "(" + ", ".join(["%s"] * len(part[0])) + ")"
+            ask(f"insert into {table} values " + ", ".join([one] * len(part)), [value for row in part for value in row])
 
 
 def parse_url(url):
@@ -190,44 +222,6 @@ def _connect(user, password, host, port, database, sslmode):
             context.verify_mode = ssl.CERT_NONE
     return pg8000.dbapi.connect(user=user, password=password, host=host, port=port, database=database, ssl_context=context,
                                 timeout=CONNECT)
-
-
-class Mirror:
-    """A copy of every run in a PostgreSQL database, for whatever else wants to read them. The app itself never reads it."""
-
-    def __init__(self, url, connect=_connect):
-        self.settings, self.connect = parse_url(url), connect
-        self.target = hashlib.sha256(url.strip().encode()).hexdigest()[:16]
-
-    @contextlib.contextmanager
-    def _open(self):
-        db = self.connect(**self.settings)
-        try:
-            cursor = db.cursor()
-            for statement in MIRROR_SCHEMA:
-                cursor.execute(statement)
-            yield cursor
-            db.commit()
-        finally:
-            db.close()
-
-    def check(self):
-        with self._open() as cursor:
-            cursor.execute("select count(*) from wow_runs")
-            return cursor.fetchone()[0]
-
-    def push(self, runs):
-        with self._open() as cursor:
-            for r in runs:
-                for table in TABLES:
-                    cursor.execute(f"delete from {table} where run_id = %s", (r["run_id"],))
-                for table, rows in (("wow_runs", [_run_row(r)]), ("wow_players", _player_rows(r)),
-                                    ("wow_facts", _fact_rows(r)), ("wow_fixes", _fix_rows(r["run_id"], r["fixes"]))):
-                    for i in range(0, len(rows), ROWS):
-                        part = rows[i:i + ROWS]
-                        one = "(" + ", ".join(["%s"] * len(part[0])) + ")"
-                        cursor.execute(f"insert into {table} values " + ", ".join([one] * len(part)),
-                                       [value for row in part for value in row])
 
 
 def _from_record(record, instance):

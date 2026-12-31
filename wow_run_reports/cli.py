@@ -278,23 +278,24 @@ def bot_checks(settings):
 
 
 def history_checks(settings):
+    where = "the database" if settings["database_url"] else "a file on this PC"
     try:
-        yield True, f"Run history: {len(trends.Archive(settings['data_dir']).runs())} runs on record"
-    except Exception as e:
-        yield False, f"The run history can't be read ({type(e).__name__})."
-    if not settings["database_url"]:
-        yield None, "No external database is set. That's optional: the run history is kept on this PC either way."
-        return
-    try:
-        yield True, f"The external database works, {trends.Mirror(settings['database_url']).check()} runs in it"
+        yield True, f"Run history: {trends.Archive(settings['data_dir'], settings['database_url']).count()} runs in {where}"
     except Exception as e:    # its text could hold the address
-        yield False, f"The external database can't be used ({type(e).__name__}). Check the database URL in Settings, and " \
-            "that the server takes connections from this PC. Runs are kept here and copied once it works."
+        yield False, f"The run history in {where} can't be used ({e if isinstance(e, trends.Unreachable) else type(e).__name__}). " + (
+            "Check the database URL in Settings, and that the server takes connections from here. Reviews still work: "
+            "runs wait and go to the database once it does." if settings["database_url"] else "")
+    if not settings["database_url"]:
+        yield None, "No database is set, so the run history is a file in the data folder. That's fine."
 
 
 def stats(settings, player):
-    say(trends.stats(trends.Archive(settings["data_dir"]), time.time(), player))
-    return 0
+    try:
+        say(trends.stats(trends.Archive(settings["data_dir"], settings["database_url"]), time.time(), player))
+        return 0
+    except trends.Unreachable as e:
+        say(f"PROBLEM The run history can't be read ({e}).")
+        return 1
 
 
 def line(ok, text): return f"{'note   ' if ok is None else 'ok     ' if ok else 'PROBLEM'} {text}"
