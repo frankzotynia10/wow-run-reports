@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import __version__, api, config, desktop, discord, install, logs, process, render, rules, service, trends, writer
+from . import __version__, api, client, config, desktop, discord, install, logs, process, render, rules, service, trends, writer
 
 log = logging.getLogger("wrr")
 MADE = re.compile(r"^(?:facts|record|report|details)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
@@ -96,6 +96,26 @@ def tray():
         return 1
     # The lock is not released here: Windows does that when the process is gone, and the installer waits for that.
     return 0
+
+
+def serve():
+    """The app without an icon, for a server. See server.py."""
+    folder = config.data_dir()
+    lock = service.Lock(folder)
+    if not lock.take():
+        say("Already running.")
+        return 1
+    start_log(folder)
+    log.info("version %s", __version__)
+    try:
+        from . import server
+        rules.prepare_own()
+        return server.run(lock)
+    except Exception as e:
+        log.error("the server stopped: %s", service.describe(e))
+        return 1
+    finally:
+        lock.release()
 
 
 def stop(wait):
@@ -193,6 +213,9 @@ def check_rules():
 
 def checks(settings):
     """Yields (True, False or None for a remark, text)."""
+    if settings["server"]:    # the reviews are made on a server; this PC only copies its logs there
+        yield from server_checks(settings)
+        return
     works = False
     for ok, text in api_checks(settings):
         works = bool(settings["claude_api_key"]) and ok    # the last one is about the key
@@ -211,6 +234,24 @@ def checks(settings):
     problems = rules.load()[1]
     yield (False, f"{len(problems)} problems in the rules files. Run: check-rules") if problems else \
         (True, "Rules files are OK")
+
+
+def server_checks(settings):
+    try:
+        yield True, f"Log folder found, {len(logs.log_files(settings['log_dir']))} combat logs in it"
+    except OSError:
+        yield False, "Can't open the combat log folder. Check it in Settings."
+    link = client.Client(settings)
+    found = [name for name in ("ssh", "scp") if link.find(name)]
+    if len(found) < 2:
+        yield False, client.NO_SSH
+        return
+    yield True, "ssh and scp found"
+    link.ask_server()
+    state, text = link.link
+    yield state == "connected", {"connected": "The server answers and the app on it is running",
+                                 "offline": "Can't reach the server. Check the Server setting, and that this works without a "
+                                            "password: ssh " + link.login}.get(state, text[:1].upper() + text[1:])
 
 
 def api_checks(settings):
@@ -333,6 +374,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
     sub.add_parser("tray", help="wait for finished runs and post their reviews, with an icon near the clock")
     sub.add_parser("watch", help="the same without an icon")
+    sub.add_parser("serve", help="the whole app without an icon, for a server or container: notifications go to Discord")
     now = sub.add_parser("run-now", help="review the latest run right away")
     now.add_argument("--no-post", action="store_true", help="only make the files, post nothing, change no state")
     now.add_argument("--log", nargs="+", metavar="FILE", help="use these combat logs instead of the log folder")
@@ -357,6 +399,8 @@ def main(argv=None):
         return check_rules()
     if args.command == "tray":
         return tray()
+    if args.command == "serve":
+        return serve()
     if args.command == "stop":
         return stop(args.wait)
     if args.command == "settings":

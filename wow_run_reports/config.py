@@ -12,7 +12,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))    # what shi
 NAME = "WoW run reports"
 # Everything of the user's own. Updates replace the program folder, so for the installed app this is somewhere else.
 # The installer (installer/setup.iss) uses the same folder name.
-HOME = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), NAME) if FROZEN else ROOT
+# On a server, WRR_HOME names the folder for config.json, the data and your own rules, such as a volume of a container.
+HOME = os.environ.get("WRR_HOME") or (
+    os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), NAME) if FROZEN else ROOT)
+ENV = "WRR_"    # WRR_DISCORD_WEBHOOK_URL and so on: a setting from the environment wins over config.json
 PATH = os.path.join(HOME, "config.json")
 DEFAULTS = {
     "log_dir": "D:/battle.net/World of Warcraft/_forever_/Logs",
@@ -29,6 +32,8 @@ DEFAULTS = {
     "data_dir": "",
     "weekly_digest": True,
     "database_url": "",
+    "delete_logs_after_days": 0,
+    "server": "",
 }
 DISCORD_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com")
 
@@ -53,7 +58,28 @@ def read(path=None):
         if not isinstance(loaded, dict):
             raise ConfigError("config.json must hold one { } object")
         data.update({k: v for k, v in loaded.items() if k in DEFAULTS})
+    data.update(from_environment())
     return data
+
+
+def from_environment(environ=None):
+    """Settings given as WRR_<NAME>. A container gets its secrets this way, so they need not be in a file."""
+    found = {}
+    for k, default in DEFAULTS.items():
+        text = (os.environ if environ is None else environ).get(ENV + k.upper())
+        if text is None:
+            continue
+        try:
+            if isinstance(default, bool):
+                found[k] = {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}[text.strip().lower()]
+            elif isinstance(default, int):
+                found[k] = float(text) if "." in text else int(text)
+            else:
+                found[k] = text
+        except (KeyError, ValueError):
+            raise ConfigError(f"{ENV}{k.upper()} in the environment is not a {'number' if isinstance(default, int) else 'true or false'}") \
+                from None
+    return found
 
 
 def check(data):
@@ -63,6 +89,8 @@ def check(data):
             raise ConfigError(f"{k} must be a number above zero")
     if type(data["bot_questions_per_day"]) is not int or not 0 <= data["bot_questions_per_day"] <= 1000:
         raise ConfigError("bot_questions_per_day must be a whole number from 0 to 1000")
+    if type(data["delete_logs_after_days"]) is not int or not 0 <= data["delete_logs_after_days"] <= 3650:
+        raise ConfigError("delete_logs_after_days must be a whole number of days, or 0 to never delete a log")
     if not isinstance(data["weekly_digest"], bool):
         raise ConfigError("weekly_digest must be true or false")
     for k, v in data.items():
@@ -77,6 +105,13 @@ def check(data):
         raise ConfigError("discord_webhook_url is not a Discord webhook address")
     if data["claude_api_key"] and not api.is_key(data["claude_api_key"]):
         raise ConfigError("claude_api_key is not a Claude API key. It should start with sk-ant-api")
+    data["server"] = data["server"].strip()
+    if data["server"]:
+        from . import client
+        try:
+            client.parse_target(data["server"])
+        except ValueError as e:
+            raise ConfigError(str(e)) from None
     data["database_url"] = data["database_url"].strip()
     if data["database_url"]:
         from . import trends

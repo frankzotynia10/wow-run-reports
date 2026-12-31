@@ -74,7 +74,7 @@ class Service:
         self.store = details.Store(self.dir)
         # Every run, for the weekly digest and /stats: in the database of the settings, or in a file here.
         self.archive = archive or trends.Archive(self.dir, config["database_url"])
-        self.history_try, self.history_fails, self.digest_try = 0, 0, 0
+        self.history_try, self.history_fails, self.digest_try, self.clean_try = 0, 0, 0, 0
         self.outside, self.stale = config["outside_minutes"] * 60, config["stale_minutes"] * 60
         self.scans = {}
         self.next_look = 0                   # when to look for finished runs again
@@ -406,6 +406,28 @@ class Service:
                 log.warning("history: the database still can't be used (%s)", e if isinstance(e, trends.Unreachable) else describe(e))
             self.history_fails += 1
 
+    def clean_logs(self):
+        """Deletes combat logs that are done with. Only if delete_logs_after_days is set, which is meant for a server that
+        gets copies of the logs: there nobody else would ever remove them."""
+        days = self.config["delete_logs_after_days"]
+        if not days or self.now() < self.clean_try:
+            return
+        self.clean_try = self.now() + 3600
+        waiting = {os.path.abspath(v["file"]) for q in self.state["queue"] for v in q["visits"]}
+        try:
+            paths = logs.log_files(self.config["log_dir"])
+        except OSError:
+            return
+        for path in paths[:-1]:    # never the newest: "review latest run" and /review need it
+            try:
+                changed = os.stat(path).st_mtime
+                if changed < min(self.now() - days * DAY, self.state["since"]) and os.path.abspath(path) not in waiting:
+                    os.remove(path)
+                    self.scans.pop(path, None)
+                    log.info("deleted a combat log that was last written %d days ago", (self.now() - changed) // DAY)
+            except OSError as e:
+                log.warning("a combat log could not be deleted (%s)", type(e).__name__)
+
     def digest(self):
         """Once a week, on Monday morning or as soon after as the app runs: what last week looked like."""
         if not self.config["weekly_digest"] or is_paused(self.dir) or self.now() < self.digest_try:
@@ -532,6 +554,7 @@ class Service:
                         self.request_from_discord()
                     self.work_queue()
                     self.send_waiting()
+                    self.clean_logs()
                     self.digest()
                     self.trouble = ""
                 except Exception as e:    # a full disk or a locked file must not end the watcher

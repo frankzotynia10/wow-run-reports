@@ -12,5 +12,7 @@
   "browser_path": "",
   "data_dir": "",
   "weekly_digest": true,
-  "database_url": ""
+  "database_url": "",
+  "delete_logs_after_days": 0,
+  "server": ""
 }

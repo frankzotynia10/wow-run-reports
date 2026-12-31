@@ -656,7 +656,15 @@ class Settings(Home):
         self.assertNotIn("secret", str(kit.mock_calls))
         shows = [c.kwargs.get("show") for c in kit.ttk.Entry.call_args_list]
         # the webhook, the bot token, the API key and the database stay hidden
-        self.assertEqual(shows, [None, "\u2022", "\u2022", None, "\u2022", None, None, "\u2022"])
+        self.assertEqual(shows, [None, "\u2022", "\u2022", None, "\u2022", None, None, "\u2022", None])
+
+    def test_a_server_needs_no_webhook(self):
+        target = "me@box:/srv/logs"
+        self.assertIn("user@server:/folder", settings.apply(self.dir, "", "", False, server="box"))
+        self.assertEqual(settings.apply(self.dir, "", "", False, server=target), "")
+        self.assertEqual(config.load()["server"], target)
+        self.assertEqual(settings.apply(self.dir, "", "", False), "")    # other callers leave it alone
+        self.assertEqual(config.load()["server"], target)
 
     def test_only_the_installed_app_has_the_choice_to_start_at_sign_in(self):
         self.assertEqual(self.window().ttk.Checkbutton.call_count, 1)
