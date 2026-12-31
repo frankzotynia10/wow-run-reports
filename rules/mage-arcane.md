@@ -56,8 +56,9 @@ spells: Arcane Power
 value bonus: 30%
 value duration: 15 seconds
 value cooldown: 3 minutes
+value level: level 40
 
-Arcane Power makes spells hit 30% harder and cost 30% more for 15 seconds.
+Arcane Power makes spells hit 30% harder and cost 30% more for 15 seconds. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## arcane-presence-of-mind
 status: confirmed
@@ -65,7 +66,7 @@ source: https://www.method.gg/wow-forever/class-guides/arcane-mage/rotation-and-
 checked: 2026-12-30
 spells: Presence of Mind, Arcane Wrath, Pyroblast
 
-Presence of Mind makes the next spell instant. Pair it with Arcane Wrath or Pyroblast at 4 stacks of Arcane Blast.
+Presence of Mind makes the next spell instant. Pair it with Arcane Wrath or Pyroblast at 4 stacks of Arcane Blast. A player below level 60 does not have the talent points for both.
 
 ## arcane-presence-cooldown
 status: confirmed
@@ -100,3 +101,12 @@ checked: 2026-12-30
 spells: Arcane Blast
 
 Letting the Arcane Blast stacks drop before mana falls to 30% may keep the mage from running dry.
+
+## arcane-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

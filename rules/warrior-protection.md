@@ -36,8 +36,9 @@ checked: 2026-12-30
 spells: Shield Slam
 value cost: 20 rage
 value cooldown: 6 seconds
+value level: level 40
 
-Shield Slam makes a very high amount of threat and needs a shield.
+Shield Slam makes a very high amount of threat and needs a shield. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## protwar-sunder-stacks
 status: confirmed
@@ -139,3 +140,12 @@ checked: 2026-12-30
 spells: Rend, Sunder Armor
 
 Rend does more damage but less threat for its rage than Sunder Armor. It only makes sense with a safe threat lead.
+
+## protwar-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

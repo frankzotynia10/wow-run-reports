@@ -9,8 +9,9 @@ status: confirmed
 source: https://www.method.gg/wow-forever/class-guides/restoration-shaman/rotation-and-playstyle
 checked: 2026-12-30
 spells: Riptide
+value level: level 40
 
-Keep Riptide on whoever is taking steady damage, which is usually the tank.
+Keep Riptide on whoever is taking steady damage, which is usually the tank. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## rsham-riptide-detail
 status: confirmed
@@ -45,7 +46,7 @@ source: https://wowforeverguides.com/classes/shaman/restoration
 checked: 2026-12-30
 spells: Chain Heal
 
-A Chain Heal cast on a party member only jumps to other party members.
+A Chain Heal cast on a party member only jumps to other party members. Chain Heal is first learned at level 40, so a lower level shaman cannot have it.
 
 ## rsham-healing-wave
 status: confirmed
@@ -110,3 +111,12 @@ checked: 2026-12-30
 spells: Strength of Earth Totem, Windfury Totem, Searing Totem, Fire Resistance Totem
 
 A healing shaman still keeps the best totems down for the group. Fire Resistance Totem is strong when the group takes heavy fire damage.
+
+## rsham-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

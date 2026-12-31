@@ -54,8 +54,9 @@ spells: Mortal Strike
 value cost: 30 rage
 value cooldown: 6 seconds
 value healing: 50%
+value level: level 40
 
-Mortal Strike cuts healing on the target by 50% for 10 seconds.
+Mortal Strike cuts healing on the target by 50% for 10 seconds. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## arms-spare-rage
 status: confirmed
@@ -118,3 +119,12 @@ checked: 2026-12-30
 spells: Slam
 
 Slam may have a 15 second cooldown before talents. One developer note says 18 seconds.
+
+## arms-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

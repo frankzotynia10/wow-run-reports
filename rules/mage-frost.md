@@ -98,3 +98,12 @@ checked: 2026-12-30
 spells: Counterspell
 
 With the Improved Counterspell talent, Counterspell may also silence for 2 or 4 seconds.
+
+## frost-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

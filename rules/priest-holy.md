@@ -10,8 +10,9 @@ source: https://www.method.gg/wow-forever/class-guides/holy-priest/rotation-and-
 checked: 2026-12-30
 spells: Prayer of Mending
 value cooldown: 10 seconds
+value level: level 40
 
-Keep Prayer of Mending on cooldown on the tank. It is the priest's best heal for its mana. In a 5 player group every jump lands on a party member.
+Keep Prayer of Mending on cooldown on the tank. It is the priest's best heal for its mana. In a 5 player group every jump lands on a party member. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## hpriest-mending-jumps
 status: unconfirmed
@@ -104,7 +105,7 @@ source: https://www.method.gg/wow-forever/class-guides/holy-priest/rotation-and-
 checked: 2026-12-30
 spells: Penance
 
-Penance only belongs in the rotation with a build that puts 21 points in Discipline.
+Penance only belongs in the rotation with a build that puts 21 points in Discipline. That build needs level 60, so a lower level holy priest should not be casting it.
 
 ## hpriest-spirit-of-redemption
 status: unconfirmed
@@ -113,3 +114,12 @@ checked: 2026-12-30
 spells: Spirit of Redemption
 
 After dying, Spirit of Redemption may let the priest keep healing for free for about 15 seconds.
+
+## hpriest-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

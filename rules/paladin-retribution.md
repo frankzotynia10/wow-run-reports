@@ -45,8 +45,9 @@ source: https://www.method.gg/wow-forever/class-guides/retribution-paladin/rotat
 checked: 2026-12-30
 spells: Unsealed Wrath, Seal of Righteousness, Seal of Command
 value stacks: 3 stacks
+value level: level 40
 
-At 3 stacks of Unsealed Wrath, switch to Seal of Righteousness to release them, then go back to Seal of Command.
+At 3 stacks of Unsealed Wrath, switch to Seal of Righteousness to release them, then go back to Seal of Command. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## ret-packs
 status: confirmed
@@ -91,3 +92,12 @@ checked: 2026-12-30
 spells: Holy Strike
 
 Holy Strike may have a 10 second cooldown. One quoted summary says 12 seconds.
+
+## ret-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

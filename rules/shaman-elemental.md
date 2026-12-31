@@ -57,8 +57,9 @@ status: unconfirmed
 source: https://wowforeverguides.com/classes/shaman/elemental
 checked: 2026-12-30
 spells: Lava Burst, Flame Shock
+value level: level 40
 
-Lava Burst may have a 2.5 second cast and a 10 second cooldown, and may hit 20% harder on a target with Flame Shock. This comes from the beta.
+Lava Burst may have a 2.5 second cast and a 10 second cooldown, and may hit 20% harder on a target with Flame Shock. This comes from the beta. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## ele-clearcasting
 status: unconfirmed
@@ -75,3 +76,12 @@ checked: 2026-12-30
 spells: Lightning Overload, Lightning Bolt
 
 Lightning Bolt may have a 10% chance to fire a second bolt for half damage. This comes from the beta.
+
+## ele-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

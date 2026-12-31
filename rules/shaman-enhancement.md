@@ -70,8 +70,9 @@ spells: Rage of the Farseer
 value bonus: 30%
 value duration: 25 seconds
 value cooldown: 3 minutes
+value level: level 40
 
-Rage of the Farseer raises attack speed by 30% for 25 seconds. It does not speed up spell casts.
+Rage of the Farseer raises attack speed by 30% for 25 seconds. It does not speed up spell casts. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## enh-windfury-offhand
 status: unconfirmed
@@ -80,3 +81,12 @@ checked: 2026-12-30
 spells: Windfury Totem
 
 Off-hand hits may not trigger Windfury Totem.
+
+## enh-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

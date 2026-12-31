@@ -74,8 +74,9 @@ checked: 2026-12-30
 spells: Adrenaline Rush
 value duration: 15 seconds
 value cooldown: 5 minutes
+value level: level 40
 
-Adrenaline Rush doubles energy regeneration for 15 seconds.
+Adrenaline Rush doubles energy regeneration for 15 seconds. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## rogue-poisons
 status: confirmed
@@ -122,8 +123,9 @@ status: confirmed
 source: https://www.method.gg/wow-forever/class-guides/assassination-rogue/rotation-and-playstyle
 checked: 2026-12-30
 spells: Mutilate
+value level: level 40
 
-In a Mutilate build, Mutilate is the main way to build combo points, and Slice and Dice is kept up with 1 point.
+In a Mutilate build, Mutilate is the main way to build combo points, and Slice and Dice is kept up with 1 point. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## rogue-rupture
 status: confirmed
@@ -141,3 +143,12 @@ checked: 2026-12-30
 spells: Kick
 
 With the Improved Kick talent, Kick may also silence for 2 seconds.
+
+## rogue-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.

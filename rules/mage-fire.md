@@ -31,7 +31,7 @@ checked: 2026-12-30
 spells: Heating Up, Fire Blast, Pyroblast
 value stacks: 3 stacks
 
-Fire Blast builds Heating Up. Cast Pyroblast once it is at 3 stacks.
+Fire Blast builds Heating Up. Cast Pyroblast once it is at 3 stacks. A player below level 60 may not have the talents for this yet.
 
 ## fire-heating-up-detail
 status: confirmed
@@ -58,8 +58,9 @@ status: confirmed
 source: https://www.method.gg/wow-forever/class-guides/fire-mage/rotation-and-playstyle
 checked: 2026-12-30
 spells: Combustion
+value level: level 40
 
-Use Combustion once the target has 5 stacks of Fire Vulnerability, and only when the tank's threat is safe.
+Use Combustion once the target has 5 stacks of Fire Vulnerability, and only when the tank's threat is safe. It is the last talent in its tree, so it cannot be learned before level 40. If the log shows no casts it may not be learned yet, so do not count that against the player.
 
 ## fire-combustion-cooldown
 status: confirmed
@@ -113,3 +114,12 @@ checked: 2026-12-30
 spells: Impact
 
 With the Impact talent, fire spells may have up to a 10% chance to stun for 2 seconds.
+
+## fire-talent-points
+status: confirmed
+source: https://wowforeverguides.com/classes/priest/holy
+checked: 2026-12-30
+value start: level 10
+value points-at-60: 51 points
+
+Talent points start at level 10 and come one per level, so a level 60 player has 51 and a level 43 player has 34. A lower level player cannot have every talent and spell these rules name. A talent spell that is never cast may simply not be learned yet, so ask before counting it as a mistake.
