@@ -249,10 +249,40 @@ class Rendering(Report):
 
     def test_everyone_is_in_it(self):
         page = self.html()
-        for text in ("Test Cavern run review, Jan 5", "Brakka (bear tank)", "Oswin (paladin healer)", "Fenna (hunter)", "Fenna (+ pet)",
+        for text in ("Test Cavern run review, Jan 5", "<b>Fenna</b> <small>(+ pet)</small>", "Bear tank", "Paladin healer", "Hunter",
+                     "1 of 1", "32 min", "Damage by ability", "Healing by spell", "Use more Swipe",
                      "Old Grumble", "2nd (8:23 PM)", "Before the next run", "Prepared from Brakka’s combat log"):
             self.assertIn(text, page)
         self.assertNotIn("{{", page)
+        for name in ("Brakka", "Oswin", "Fenna"):
+            self.assertRegex(page, f"<h2><svg[^>]*><path[^>]*></svg>{name}</h2>")
+
+    def test_abilities_come_from_the_facts(self):
+        fenna = next(p for p in self.facts["players"] if p["key"] == "fenna")
+        panel = render._player(self.facts, fenna)
+        self.assertIn("<span class=spell>Auto Shot</span>", panel)
+        self.assertIn(render.CLASS_COLORS["hunter"], panel)
+        # The longest bar is the biggest ability, and its number is the one of the facts.
+        self.assertRegex(panel, "width:100.0%[^/]*</span></span><em>" + self.facts["facts"]["fenna.damage_share.auto-shot"]["text"])
+
+    def test_standouts(self):
+        self.assertIn("Fenna</b>68.0% · most damage<", render._standouts(self.facts))
+        self.assertNotIn("most healing", render._standouts(self.facts))
+        for p in self.facts["players"]:
+            self.facts["facts"][p["key"] + ".share"]["num"] = 0.3
+        self.assertNotIn("most damage<", render._standouts(self.facts))    # a tie
+
+    def test_odd_players_and_attempts(self):
+        """No class or bosses, nothing done, and an attempt without an end."""
+        p = self.facts["players"][0]
+        p["class"] = p["spec"] = ""
+        self.facts["facts"] = {k: v for k, v in self.facts["facts"].items() if not k.startswith(p["key"] + ".") or k.endswith(".share")}
+        self.facts["facts"][p["key"] + ".share"]["num"] = 0
+        self.facts["bosses"][0]["attempts"][0]["result"] = "Not finished"
+        report = self.checker.filled(good())
+        self.assertIn("Not finished", render.html(self.facts, report))
+        self.facts["bosses"] = []
+        self.assertNotIn("<h2>Bosses</h2>", render.html(self.facts, report | {"bosses": []}))
 
     def test_names_are_escaped(self):
         nasty = '<script>alert("x")</script>'
