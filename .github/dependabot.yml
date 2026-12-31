@@ -1,0 +1,27 @@
+# Dependabot opens at most a few pull requests a month: one for the Python packages, one for the GitHub Actions,
+# and one when there is a newer Python image. A new major version of a Python package gets its own, so it can't hold up
+# the rest. Security fixes don't wait for the month; they are switched on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: ['/', /installer]
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+
+  # The Dockerfile. compose.yaml is left out on purpose: postgres:17 already gets its own fixes with a pull, and going
+  # to the next major version needs a dump and restore of the database, not a changed number.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
