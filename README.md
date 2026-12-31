@@ -13,11 +13,11 @@ your friends can ask questions about a run and correct the rules behind the advi
 <img src="docs/tray-menu.png" alt="The tray menu of the app" width="245">
 
 <p>
-  <img src="docs/report-summary.png" alt="First page of a review, with the summary, a table of the players and the comparison with last time" width="49%">
-  <img src="docs/report-player.png" alt="A player's page of a review, with what is working and what to change" width="49%">
+  <img src="docs/report-summary.png" alt="First page of a review, with the main numbers, the summary, who stood out and a damage chart of the group" width="49%">
+  <img src="docs/report-player.png" alt="A player's page of a review, with a chart of the abilities, what is working and what to change" width="49%">
 </p>
 
-A real run, with the player names changed.
+Made-up data.
 
 ## Install
 

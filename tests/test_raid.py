@@ -81,10 +81,10 @@ class Raid(Folder):
     def test_page(self):
         page = self.html()
         for text in ("Test Citadel raid review, Jan 5", "2 of 3", "The Ashen Twins", "Before the next raid", "Tharn’s combat log",
-                     "inside the raid", "Best wipe at"):
+                     "inside the raid", "Best wipe at", "most healing", "most casts stopped"):
             self.assertIn(text, page)
         for name in RAIDERS:
-            self.assertIn(f"<h4>{name} ", page)
+            self.assertRegex(page, f"<h4 class=strip [^>]*>{name} ")
             self.assertIn(f"<b>{name}:</b>", page)
         self.assertNotIn("{{", page)
         self.assertNotIn("dungeon", page)
@@ -110,7 +110,7 @@ class Raid(Folder):
         self.assertEqual([r[0] for r in c["rows"]][:2], ["Time inside", "Bosses killed"])
         self.assertFalse([r for r in c["rows"] if "share" in r[0]])
         page = self.html(c)
-        self.assertEqual(page.count("<td>Better</td>") + page.count("<td class=num>Better</td>"), 1)
+        self.assertEqual(page.count("</svg>Better</td>"), 1)
         self.assertRegex(page, "About the same as last time: [^<]*Tharn")
 
     def test_details_for_the_bot(self):
