@@ -44,9 +44,9 @@ for _cls, _spells in CLASS_SPELLS.items():
 # Spells that point to a spec. The spec with the most casts of its spells wins.
 SPEC_SPELLS = {
     "druid": {"bear": "Swipe|Maul|Lacerate|Dire Bear Form|Bear Form|Demoralizing Roar|Growl|Primal Bite",
-              "cat": "Shred|Rake|Claw|Ferocious Bite|Rip|Tiger's Fury",
+              "cat": "Shred|Rake|Claw|Ferocious Bite|Rip|Shifting Power",
               "balance": "Wrath|Starfire|Moonfire|Moonkin Form|Hurricane",
-              "restoration": "Healing Touch|Rejuvenation|Regrowth|Swiftmend|Tranquility|Lifebloom"},
+              "restoration": "Healing Touch|Rejuvenation|Regrowth|Swiftmend|Tranquility|Wild Growth"},
     "mage": {"fire": "Fireball|Scorch|Pyroblast|Fire Blast|Flamestrike|Combustion",
              "frost": "Frostbolt|Blizzard|Cone of Cold|Ice Barrier|Ice Lance",
              "arcane": "Arcane Missiles|Arcane Blast|Arcane Power|Presence of Mind"},
