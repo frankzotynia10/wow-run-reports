@@ -1,7 +1,7 @@
 """The settings window. It runs as a program of its own, so nothing that goes wrong in it can harm the watcher."""
 import os
 
-from . import api, bot, config, desktop, service
+from . import api, bot, config, desktop, service, trends
 
 
 def current():
@@ -15,8 +15,8 @@ def current():
             return dict(config.DEFAULTS), f"{e} Saving here writes a new one."
 
 
-def apply(log_dir, webhook, model, sign_in, tell="", token="", key="", per_day="", api_model="", forget=()):
-    """Checks and saves what was filled in. An empty webhook, token or key keeps the old one. Returns what is wrong, or "".
+def apply(log_dir, webhook, model, sign_in, tell="", token="", key="", per_day="", api_model="", forget=(), database=""):
+    """Checks and saves what was filled in. An empty webhook, token, key or database keeps the old one. Returns what is wrong, or "".
 
     forget: names of settings to empty.
     tell: the data folder of the app that opened the window. With a broken config.json that is not the one in it.
@@ -46,6 +46,12 @@ def apply(log_dir, webhook, model, sign_in, tell="", token="", key="", per_day="
         if not per_day.strip().isascii() or not per_day.strip().isdigit() or int(per_day) > 1000:
             return "Questions per day must be a number from 0 to 1000."
         data["bot_questions_per_day"] = int(per_day)
+    if database.strip():
+        try:
+            trends.parse_url(database)
+        except ValueError as e:
+            return str(e).replace("database_url", "The database URL") + "."
+        data["database_url"] = database.strip()
     if not data["discord_webhook_url"]:
         return "Enter your Discord webhook URL."
     try:
@@ -93,9 +99,9 @@ def window(smoke=False, tell=""):
         pass
     frame = ttk.Frame(root, padding=16)
     frame.grid()
-    folder, webhook, token, per_day, key, api_model, model = (tkinter.StringVar(root, v) for v in (
+    folder, webhook, token, per_day, key, api_model, model, database = (tkinter.StringVar(root, v) for v in (
         data["log_dir"], "", "", str(data["bot_questions_per_day"]), "", data["claude_api_model"],
-        data["claude_model"]))
+        data["claude_model"], ""))
     forget = set()
     sign_in = tkinter.BooleanVar(root, desktop.starts_at_sign_in())
     message = tkinter.StringVar(root, problem)
@@ -129,7 +135,7 @@ def window(smoke=False, tell=""):
 
     def save(event=None):
         wrong = apply(folder.get(), webhook.get(), model.get(), sign_in.get(), tell, token.get(), key.get(), per_day.get(),
-                      api_model.get(), forget)
+                      api_model.get(), forget, database.get())
         message.set(wrong)
         if not wrong:
             root.destroy()
@@ -160,11 +166,13 @@ def window(smoke=False, tell=""):
            "Create one at platform.claude.com and set a spend limit there.")
     field(11, "Bot model", api_model, "The Claude model for questions in Discord. Sonnet costs about half as much as Opus.")
     field(13, "Review model", model, "The Claude model for reviews. Leave blank for the default, or type opus, sonnet or haiku.")
+    hidden(15, "External database", database, "database_url", "Optional. Every run is always kept on this PC. To also copy "
+           "them to a PostgreSQL database, enter postgresql://user:password@host:5432/database")
     if config.FROZEN:
-        ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=15, column=1, sticky="w")
-    ttk.Label(frame, textvariable=message, wraplength=440).grid(row=16, column=0, columnspan=3, sticky="w", pady=10)
+        ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=17, column=1, sticky="w")
+    ttk.Label(frame, textvariable=message, wraplength=440).grid(row=18, column=0, columnspan=3, sticky="w", pady=10)
     buttons = ttk.Frame(frame)
-    buttons.grid(row=17, column=0, columnspan=3, sticky="e")
+    buttons.grid(row=19, column=0, columnspan=3, sticky="e")
     ttk.Button(buttons, text="Save", command=save).grid(row=0, column=0, padx=8)
     ttk.Button(buttons, text="Cancel", command=root.destroy).grid(row=0, column=1)
     root.bind("<Return>", save)

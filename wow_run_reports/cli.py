@@ -7,8 +7,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 
-from . import __version__, api, config, desktop, discord, install, logs, process, render, rules, service, writer
+from . import __version__, api, config, desktop, discord, install, logs, process, render, rules, service, trends, writer
 
 log = logging.getLogger("wrr")
 MADE = re.compile(r"^(?:facts|record|report|details)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
@@ -206,6 +207,7 @@ def checks(settings):
     yield (True, "Discord webhook is set") if settings["discord_webhook_url"] else \
         (False, "No Discord webhook is set. Add it in Settings.")
     yield from bot_checks(settings)
+    yield from history_checks(settings)
     problems = rules.load()[1]
     yield (False, f"{len(problems)} problems in the rules files. Run: check-rules") if problems else \
         (True, "Rules files are OK")
@@ -275,6 +277,26 @@ def bot_checks(settings):
             if e.rejected else f"The bot token could not be checked: {e}"
 
 
+def history_checks(settings):
+    try:
+        yield True, f"Run history: {len(trends.Archive(settings['data_dir']).runs())} runs on record"
+    except Exception as e:
+        yield False, f"The run history can't be read ({type(e).__name__})."
+    if not settings["database_url"]:
+        yield None, "No external database is set. That's optional: the run history is kept on this PC either way."
+        return
+    try:
+        yield True, f"The external database works, {trends.Mirror(settings['database_url']).check()} runs in it"
+    except Exception as e:    # its text could hold the address
+        yield False, f"The external database can't be used ({type(e).__name__}). Check the database URL in Settings, and " \
+            "that the server takes connections from this PC. Runs are kept here and copied once it works."
+
+
+def stats(settings, player):
+    say(trends.stats(trends.Archive(settings["data_dir"]), time.time(), player))
+    return 0
+
+
 def line(ok, text): return f"{'note   ' if ok is None else 'ok     ' if ok else 'PROBLEM'} {text}"
 
 
@@ -318,6 +340,8 @@ def main(argv=None):
     now.add_argument("--rules", metavar="DIR", help="use another folder of rules files")
     doc = sub.add_parser("doctor", help="check that everything is in place")
     doc.add_argument("--test-post", action="store_true", help="also post a test message to Discord")
+    numbers = sub.add_parser("stats", help="numbers over your recent runs, like /stats in Discord")
+    numbers.add_argument("player", nargs="?", default="", help="a character's name, for their runs and fixes")
     sub.add_parser("check-rules", help="look for mistakes in the rules files")
     window = sub.add_parser("settings", help="open the settings window")
     window.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
@@ -349,6 +373,8 @@ def main(argv=None):
         return 1
     if args.command == "doctor":
         return doctor(settings, args.test_post)
+    if args.command == "stats":
+        return stats(settings, args.player)
     if args.command == "run-now" and args.no_post:
         start_log(None)
         return trial(settings, args)

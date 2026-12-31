@@ -650,11 +650,13 @@ class Settings(Home):
 
     def test_the_window_never_shows_the_address(self):
         config.save({**config.DEFAULTS, "discord_webhook_url": URL, "discord_bot_token": "secret" * 4 + ".secret." + "secret" * 5,
-                     "claude_api_key": "sk-ant-api03-" + "secret" * 5})
+                     "claude_api_key": "sk-ant-api03-" + "secret" * 5,
+                     "database_url": "postgresql://secret:secret@secret.example/secret"})
         kit = self.window()
         self.assertNotIn("secret", str(kit.mock_calls))
         shows = [c.kwargs.get("show") for c in kit.ttk.Entry.call_args_list]
-        self.assertEqual(shows, [None, "\u2022", "\u2022", None, "\u2022", None, None])    # the webhook, the bot token and the API key stay hidden
+        # the webhook, the bot token, the API key and the database stay hidden
+        self.assertEqual(shows, [None, "\u2022", "\u2022", None, "\u2022", None, None, "\u2022"])
 
     def test_only_the_installed_app_has_the_choice_to_start_at_sign_in(self):
         self.assertEqual(self.window().ttk.Checkbutton.call_count, 1)

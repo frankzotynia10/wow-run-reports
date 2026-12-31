@@ -124,6 +124,10 @@ uses the key and shows a notification.
   who created it in the Developer Portal, or the members of the team that owns it, except read-only ones. An approved rule
   is saved in your rules folder and applies from the next review.
 - **Get a review:** `/review` reviews the latest run again.
+- **See the numbers:** `/stats` shows the last 30 days: runs, bosses, wipes and deaths, a line for each player, and how the
+  fixes from earlier reviews are going. `/stats player:<name>` shows one player's last 8 runs and their fixes. These
+  numbers come from the [run history](#run-history), not from Claude, so `/stats` works without an API key and doesn't
+  count toward the daily limit.
 
 Answers follow the same rules as reviews. If the log doesn't show something, the bot says so. If its answer doesn't pass
 the checks, it tells you it couldn't find a reliable answer instead of guessing.
@@ -140,6 +144,43 @@ the checks, it tells you it couldn't find a reliable answer instead of guessing.
   answer, the bot keeps it and posts it once it can, also within 24 hours. `/review` only works while the bot is online.
 - It knows the last 20 reviewed runs, starting with version 1.1.0.
 
+## Run history
+
+The app keeps the facts of every run it reviews in `data/history.db`, a SQLite file on your PC. Runs are kept from the
+first review after you update to a version with run history. The few runs an older version still had are taken over.
+
+- **Weekly digest:** on Monday at 9 in the morning, or the next time the app runs after that, it posts a short message
+  about last week: runs, bosses killed, wipes, deaths, the week before for comparison, and which fixes are working. A
+  week without runs gets no message. Turn it off with `weekly_digest` in `config.json`.
+- **Fixes over time:** a fix is followed from the first review that gave it to the latest run of the same dungeon or
+  raid. Different dungeons aren't compared with each other.
+- **`/stats`** in Discord, or `wrr.exe stats` and `wrr.exe stats <name>` in a terminal.
+
+### An external database
+
+To use the runs somewhere else, such as a dashboard or your own tools, enter a PostgreSQL address in Settings under
+"External database":
+
+```
+postgresql://user:password@host:5432/database
+```
+
+Add `?sslmode=require` for an encrypted connection, or `?sslmode=verify-full` to check the server's certificate as well.
+The user needs the right to create tables in that database.
+
+The app copies every run to it, older ones included, and keeps doing so after each review. The file on your PC stays the
+one the app reads, so reviews, the digest and `/stats` work when the server is down. Runs that couldn't be copied wait
+and are sent later. If you change the address, the new database gets all runs again.
+
+| Table | What's in it |
+| --- | --- |
+| `wow_runs` | One row per run: `run_id`, `instance`, `dungeon`, `raid` (0 or 1), `started` and `ended` (Unix time), `date`. |
+| `wow_players` | Who was in a run: `key` (the name in lower case), `name`, `class`, `spec`, `role`. |
+| `wow_facts` | Every number of a run: `id` such as `run.wipes` or `<player key>.deaths`, `num`, `kind`, `text` as shown in the review, `label`. Rows with `rest` = 1 are the ends of long lists. |
+| `wow_fixes` | The fixes a review gave: `player`, `fix`, the `metric` it is measured by and the `goal` (higher or lower). |
+
+`history.db` has the same tables without the `wow_` prefix.
+
 ## Your own rules
 
 The app comes with the rules in `rules/`. To change one, open "Rules folder" in the tray menu and put your version in a
@@ -153,7 +194,7 @@ Corrections you approve in Discord are saved in the same folder.
 
 Right-click the tray icon and choose Settings for the ones you're likely to change. All of them are in
 `%LOCALAPPDATA%\WoW run reports\config.json`. If you edit that file, quit the app and start it again. Don't share it: it
-holds your webhook URL, bot token and API key.
+holds your webhook URL, bot token, API key and the password of your external database.
 
 | Setting | In the window | Meaning |
 | --- | --- | --- |
@@ -168,6 +209,8 @@ holds your webhook URL, bot token and API key.
 | `stale_minutes` | | How long the log can be silent before a run is over. The default is 30. |
 | `claude_path`, `browser_path` | | Only needed if the app can't find Claude Code or your browser. |
 | `data_dir` | | Where the app keeps its data. Blank means the `data` folder next to `config.json`. |
+| `weekly_digest` | | `true` or `false`: post the [weekly digest](#run-history). The default is `true`. |
+| `database_url` | External database | A PostgreSQL database that gets a copy of every run. See [An external database](#an-external-database). |
 
 You can also turn "Start when I sign in to Windows" on or off in the window. Windows stores that setting, so it isn't in the file.
 
@@ -184,8 +227,8 @@ The SHA-256 catches a damaged download. It can't protect you if someone tampers 
 
 ## Troubleshooting
 
-Run this in a terminal. It checks Claude Code, the API key, the browser, the log folder, the webhook setting, the bot and the
-rules:
+Run this in a terminal. It checks Claude Code, the API key, the browser, the log folder, the webhook setting, the bot, the run
+history, the external database and the rules:
 
 ```
 & "$env:LOCALAPPDATA\Programs\WoW run reports\wrr.exe" doctor
@@ -218,12 +261,13 @@ What stays on your PC, in `%LOCALAPPDATA%\WoW run reports`:
 
 - `data/history` has one file per dungeon or raid with the facts and fixes of the latest run and the one before it. That's what
   "since last time" compares with.
+- `data/history.db` has the facts and fixes of every reviewed run, with character names. See [Run history](#run-history).
 - `data/runs` has the details of the last 20 reviewed runs, for questions: deaths, pulls, who cast what, the review text
   and the ids of the Discord messages. Each file is about 150 KB, and larger for a raid. It never contains lines copied from the combat log.
 - `data/bot.json` has the ids of the messages the bot has handled, today's count, the last 50 rule changes people
   suggested and answers that still have to be posted.
-- `data/state.json` is the queue, and `data/wrr.log` is the log. The log never contains your webhook URL, bot token or
-  API key.
+- `data/state.json` is the queue, and `data/wrr.log` is the log. The log never contains your webhook URL, bot token,
+  API key or database address.
 - The PDF and its working files are deleted once the review is posted.
 
 What's sent out:
@@ -233,7 +277,8 @@ What's sent out:
 - **To Anthropic, for a question:** the saved details of that run, the rules, the question, the Discord name of the person
   asking and the last few messages in the thread.
 - **To Discord:** the review as a PDF, short comments when a review fails, and what the bot says: answers, suggested
-  rule changes and replies to `/review`.
+  rule changes, replies to `/review` and `/stats`, and the weekly digest.
+- **To your external database, if you set one:** the facts and fixes of every run, with character names.
 - **To GitHub:** only the daily update check. It says nothing about you or your PC.
 
 Combat logs never leave your PC.

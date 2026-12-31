@@ -27,6 +27,8 @@ DEFAULTS = {
     "claude_model": "",
     "browser_path": "",
     "data_dir": "",
+    "weekly_digest": True,
+    "database_url": "",
 }
 DISCORD_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com")
 
@@ -61,6 +63,8 @@ def check(data):
             raise ConfigError(f"{k} must be a number above zero")
     if type(data["bot_questions_per_day"]) is not int or not 0 <= data["bot_questions_per_day"] <= 1000:
         raise ConfigError("bot_questions_per_day must be a whole number from 0 to 1000")
+    if not isinstance(data["weekly_digest"], bool):
+        raise ConfigError("weekly_digest must be true or false")
     for k, v in data.items():
         if isinstance(DEFAULTS[k], str) and not isinstance(v, str):
             raise ConfigError(f"{k} must be text in quotes")
@@ -73,6 +77,13 @@ def check(data):
         raise ConfigError("discord_webhook_url is not a Discord webhook address")
     if data["claude_api_key"] and not api.is_key(data["claude_api_key"]):
         raise ConfigError("claude_api_key is not a Claude API key. It should start with sk-ant-api")
+    data["database_url"] = data["database_url"].strip()
+    if data["database_url"]:
+        from . import trends
+        try:
+            trends.parse_url(data["database_url"])
+        except ValueError as e:
+            raise ConfigError(str(e)) from None
     return data
 
 

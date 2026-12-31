@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest import mock
 
-from wow_run_reports import bot, link, rules
+from wow_run_reports import bot, link, rules, trends
 from tests.test_bot import GOOD_ANSWER, KEY, TOKEN, WithBot, change
 
 try:
@@ -357,7 +357,7 @@ class Connection(WithBot):
     def test_review(self):
         self.connect()
         self.until(lambda: self.discord.called("PUT", f"/guilds/{GUILD}/commands"))
-        self.assertEqual([c["name"] for c in self.discord.called("PUT", "/commands")[0]], ["review"])
+        self.assertEqual([c["name"] for c in self.discord.called("PUT", "/commands")[0]], ["review", "stats"])
         self.discord.interaction(2, ANNA, {"id": "77", "name": "review", "type": 1, "guild_id": str(GUILD)})
         self.until(lambda: self.discord.called("PATCH", "/@original"))
         self.assertIn("Reviewing your latest run, Test Cavern", self.discord.called("PATCH", "/@original")[0]["content"])
@@ -367,6 +367,24 @@ class Connection(WithBot):
         said = self.discord.called("POST", "/callback")[1]["data"]
         self.assertIn("needs a Claude API key", said["content"])
         self.assertEqual(said["flags"], 64)
+
+    def test_stats(self):
+        self.connect()
+        self.until(lambda: self.discord.called("PUT", "/commands"))
+        self.config_["claude_api_key"] = ""    # not needed for this
+        self.discord.interaction(2, ANNA, {"id": "78", "name": "stats", "type": 1, "guild_id": str(GUILD)})
+        self.until(lambda: self.discord.called("PATCH", "/@original"))
+        self.assertEqual(self.discord.called("PATCH", "/@original")[0]["content"], trends.NO_RUNS)
+        self.bot.stats = lambda player: f"asked about {player}"
+        self.discord.interaction(2, ANNA, {"id": "79", "name": "stats", "type": 1, "guild_id": str(GUILD),
+                                           "options": [{"name": "player", "type": 3, "value": "Fenna"}]})
+        self.until(lambda: len(self.discord.called("PATCH", "/@original")) == 2)
+        self.assertEqual(self.discord.called("PATCH", "/@original")[1]["content"], "asked about Fenna")
+        self.discord.interaction(2, ANNA, {"id": "80", "name": "stats", "type": 1, "guild_id": str(GUILD)}, channel_id=str(OTHER),
+                                 channel=self.discord.channel(OTHER))
+        self.until(lambda: any(c.get("type") == 4 for c in self.discord.called("POST", "/callback")))
+        said = [c for c in self.discord.called("POST", "/callback") if c.get("type") == 4][0]["data"]
+        self.assertEqual((said["content"], said["flags"]), (f"Use this in <#{CHANNEL}>.", 64))
 
     def test_review_in_another_channel(self):
         self.connect()

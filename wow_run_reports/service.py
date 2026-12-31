@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from . import details, discord, facts, history, logs, process, render, rules, writer
+from . import details, discord, facts, history, logs, process, render, rules, trends, writer
 
 log = logging.getLogger("wrr")
 RETRY = (60, 300, 900)                 # waits before the group is told
@@ -17,6 +17,7 @@ RETRY_LATER = (3600, 7200, 14400, 28800, 86400)
 POLL = 15                              # seconds between looks at the log folder
 LOOKS, LOOKING = 4, 2700               # tries and seconds to find a report that the bot may have posted, before the webhook posts it
 DAY = 86400
+MIRROR_AGAIN = (300, 900, 3600)        # waits after the external database could not be reached
 LOGIN_AGAIN = {"missing": "To use your Claude login again, reinstall Claude Code.",
                "signedout": "To use your Claude login again, open a terminal and run: claude auth login",
                "used": "Reviews go back to your Claude login once the limit resets."}
@@ -59,8 +60,8 @@ class Gate:
 
 class Service:
     def __init__(self, config, now=time.time, post=discord.post, ask=None, make_pdf=render.pdf, toast=None,
-                 rules_folder=None, sleep=time.sleep, gate=None):
-        """ask: stands in for writer.Claude in tests."""
+                 rules_folder=None, sleep=time.sleep, gate=None, mirror=None):
+        """ask: stands in for writer.Claude in tests. mirror: stands in for the external database."""
         self.sleep = sleep
         self.gate = gate or Gate()
         self.stopping = threading.Event()    # for a thread in this process; other processes use stop.request
@@ -71,6 +72,9 @@ class Service:
         self.login_trouble = ""              # why the last report needed the API key
         self.bot = None                      # posts the reports if it is set up and connected; see bot.py
         self.store = details.Store(self.dir)
+        self.archive = trends.Archive(self.dir)    # every run, for the weekly digest and /stats
+        self.mirror = self._make_mirror(mirror)
+        self.mirror_try, self.mirror_fails, self.digest_try = 0, 0, 0
         self.outside, self.stale = config["outside_minutes"] * 60, config["stale_minutes"] * 60
         self.scans = {}
         self.next_look = 0                   # when to look for finished runs again
@@ -79,11 +83,20 @@ class Service:
         self.state = self._load_state()
         self._sweep()
 
+    def _make_mirror(self, mirror):
+        if mirror or not self.config["database_url"]:
+            return mirror
+        try:
+            return trends.Mirror(self.config["database_url"])
+        except ValueError as e:    # safe to print
+            log.warning("history: %s", e)
+
     # state: since = everything that ended before this has been handled
     #        reviewed = run id -> boss pulls in it when its review was posted
     #        queue = reports to make. "by": "discord" is for /review: it has an entry of its own next to the one of the app or
     #                the owner, and never uses the Claude Code login. It neither replaces that one nor counts as its review.
     #        last = what happened to the latest report, for the tray menu
+    #        digest = the start of the Monday up to which the weekly digest has been dealt with
 
     def _read_state(self):
         for wait in (1, 5, 15, 30, None):
@@ -326,6 +339,7 @@ class Service:
         with open(os.path.join(work, "record.json"), encoding="utf-8") as f:
             record = json.load(f)
         history.write_json(history.path(self.dir, entry["visits"][0]["instance"]), record)
+        self._keep_run(entry, record)
         done = [q for q in self.state["queue"] if q is entry or not from_discord(entry) and from_discord(q)
                 and q["id"] == entry["id"] and q["encounters"] <= entry["encounters"]]
         self.state["queue"] = [q for q in self.state["queue"] if q not in done]
@@ -376,6 +390,56 @@ class Service:
         if entry.pop("bot_post", None):
             self.save()
         return self.post(self.config["discord_webhook_url"], text, file)
+
+    def _keep_run(self, entry, record):
+        """For the digest and /stats. Like the details: the review is out, so nothing here may get in the way."""
+        try:
+            self.archive.add(history.read_json(os.path.join(self._work(entry), "facts.json")), record["fixes"])
+            self.mirror_try = 0
+        except Exception as e:
+            log.warning("run %s: it could not be added to the history: %s", entry["id"], describe(e))
+
+    def copy_out(self):
+        """Sends the runs that the external database does not have yet. It can be away for days: they wait here."""
+        if not self.mirror or self.now() < self.mirror_try:
+            return
+        try:
+            while True:
+                runs = self.archive.waiting(self.mirror.target)
+                if not runs:
+                    break
+                self.mirror.push(runs)
+                self.archive.sent(runs)
+                log.info("history: %d run%s copied to the external database", len(runs), "" if len(runs) == 1 else "s")
+            self.mirror_fails = 0
+            self.mirror_try = self.now() + MIRROR_AGAIN[-1]    # nothing is waiting until a run is added
+        except Exception as e:    # its text could hold the address of the database
+            self.mirror_try = self.now() + MIRROR_AGAIN[min(self.mirror_fails, len(MIRROR_AGAIN) - 1)]
+            if not self.mirror_fails:
+                log.warning("history: the external database could not be used (%s); the runs are kept here and sent later",
+                            describe(e))
+            self.mirror_fails += 1
+
+    def digest(self):
+        """Once a week, on Monday morning or as soon after as the app runs: what last week looked like."""
+        if not self.config["weekly_digest"] or is_paused(self.dir) or self.now() < self.digest_try:
+            return
+        end = trends.week_end(self.now())
+        if "digest" not in self.state:    # the first start with this: the week that is going on is the first one
+            self.state["digest"] = end
+            return self.save()
+        if self.state["digest"] >= end:
+            return
+        try:
+            text = trends.digest(self.archive, end, commands=bool(self.bot))
+            if text:
+                self.post(self.config["discord_webhook_url"], text)
+                log.info("posted the weekly digest")
+        except Exception as e:
+            self.digest_try = self.now() + 3600
+            return log.warning("the weekly digest could not be posted: %s", e if isinstance(e, discord.DiscordError) else describe(e))
+        self.state["digest"] = end
+        self.save()
 
     def _keep_details(self, entry):
         """For questions to the bot. The review is out already, so nothing that goes wrong here may get in the way."""
@@ -480,6 +544,8 @@ class Service:
                     if from_bot:
                         self.request_from_discord()
                     self.work_queue()
+                    self.copy_out()
+                    self.digest()
                     self.trouble = ""
                 except Exception as e:    # a full disk or a locked file must not end the watcher
                     self.trouble = describe(e)

@@ -10,5 +10,7 @@
   "claude_path": "",
   "claude_model": "",
   "browser_path": "",
-  "data_dir": ""
+  "data_dir": "",
+  "weekly_digest": true,
+  "database_url": ""
 }
