@@ -1,6 +1,6 @@
 # WoW run reports on a server: the watcher, the Discord bot and the weekly digest, without the tray icon.
 # docs/server.md says how to use it.
-FROM python:3.13-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 # Chromium prints the PDF. Claude Code writes the reviews; it comes from Anthropic's signed apt repository, and the
 # fingerprint of the key is checked before it is trusted (code.claude.com/docs/en/setup).
