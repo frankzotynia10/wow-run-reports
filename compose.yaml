@@ -1,0 +1,39 @@
+# WoW run reports on a server. Copy .env.example to .env, fill it in, then: docker compose up -d --build
+# docs/server.md has the whole setup.
+services:
+  wow-run-reports:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-America/New_York}                      # the weekly digest goes out on Monday at 9 in this time zone
+      WRR_DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:?set DISCORD_WEBHOOK_URL in .env}
+      WRR_DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}   # reviews, on your Claude subscription
+      WRR_CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}                 # the bot's answers, and a backup for reviews
+      WRR_DATABASE_URL: ${DATABASE_URL:-postgresql://wow:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/wow}
+      WRR_DELETE_LOGS_AFTER_DAYS: ${DELETE_LOGS_AFTER_DAYS:-7}
+    volumes:
+      - ./config:/config
+      - ${LOGS_DIR:-./logs}:/logs
+
+  # Leave this out if DATABASE_URL in .env points at a PostgreSQL server you already run.
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: wow
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wow -d wow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db:

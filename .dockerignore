@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!wrr.py
+!wow_run_reports
+!rules
+**/__pycache__

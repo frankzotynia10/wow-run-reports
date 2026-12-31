@@ -460,7 +460,9 @@ def pdf(html_file, pdf_file, configured=""):
     # Its own profile, so an Edge window that is already open does not swallow the command.
     profile = tempfile.mkdtemp(prefix="browser-", dir=folder)
     try:
-        process.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+        # A container has no sandbox for the browser to use: there WRR_BROWSER_ARGS is --no-sandbox. The page is our own file.
+        process.run([browser, *os.environ.get("WRR_BROWSER_ARGS", "").split(),
+                     "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                      "--disable-extensions", f"--user-data-dir={profile}", "--no-pdf-header-footer",
                      f"--print-to-pdf={os.path.abspath(pdf_file)}", pathlib.Path(html_file).absolute().as_uri()],
                     TIMEOUT)

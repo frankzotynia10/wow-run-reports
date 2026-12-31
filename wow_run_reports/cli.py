@@ -98,6 +98,26 @@ def tray():
     return 0
 
 
+def serve():
+    """The app without an icon, for a server. See server.py."""
+    folder = config.data_dir()
+    lock = service.Lock(folder)
+    if not lock.take():
+        say("Already running.")
+        return 1
+    start_log(folder)
+    log.info("version %s", __version__)
+    try:
+        from . import server
+        rules.prepare_own()
+        return server.run(lock)
+    except Exception as e:
+        log.error("the server stopped: %s", service.describe(e))
+        return 1
+    finally:
+        lock.release()
+
+
 def stop(wait):
     folder = config.data_dir()
     if not wait:
@@ -333,6 +353,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
     sub.add_parser("tray", help="wait for finished runs and post their reviews, with an icon near the clock")
     sub.add_parser("watch", help="the same without an icon")
+    sub.add_parser("serve", help="the whole app without an icon, for a server or container: notifications go to Discord")
     now = sub.add_parser("run-now", help="review the latest run right away")
     now.add_argument("--no-post", action="store_true", help="only make the files, post nothing, change no state")
     now.add_argument("--log", nargs="+", metavar="FILE", help="use these combat logs instead of the log folder")
@@ -357,6 +378,8 @@ def main(argv=None):
         return check_rules()
     if args.command == "tray":
         return tray()
+    if args.command == "serve":
+        return serve()
     if args.command == "stop":
         return stop(args.wait)
     if args.command == "settings":

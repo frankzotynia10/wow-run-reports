@@ -31,6 +31,46 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest
       - run: python wrr.py check-rules
+      - name: The script that copies logs to a server
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: tests/sync.ps1
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build the image
+        run: docker build -t wow-run-reports .
+      - name: Make a review in it, with a made-up log and a stand-in for Claude Code
+        run: |
+          python tests/make_sample.py sample
+          mkdir -p config logs
+          cp sample/Logs/* logs/
+          cp sample/claude.py config/
+          printf '#!/bin/sh\nexec python /config/claude.py "$@"\n' > config/claude
+          chmod +x config/claude
+          sudo chown -R 1000:1000 config logs
+          docker run --rm --entrypoint claude wow-run-reports --version
+          docker run --rm -v "$PWD/config:/config" -v "$PWD/logs:/logs" -e WRR_CLAUDE_PATH=/config/claude \
+            wow-run-reports run-now --no-post --out /config/out
+          head -c 5 config/out/*.pdf | grep -q '%PDF-'
+      - name: Start it with its database
+        run: |
+          printf 'DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/1/test\nPOSTGRES_PASSWORD=test123\n' > .env
+          docker compose up -d --build
+          sleep 15
+          docker compose logs wow-run-reports
+          docker compose exec -T wow-run-reports wrr stats
+          docker compose exec -T wow-run-reports wrr doctor | tee doctor.txt
+          grep -q 'ok      Run history: 0 runs in the database' doctor.txt
+          docker compose down -v
 
   installer:
     runs-on: windows-2025
