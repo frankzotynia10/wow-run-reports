@@ -1,4 +1,4 @@
-"""Builds the HTML page and prints it to PDF with Edge. Follows the Mayfair Labs brand guide, light version for print with dark panels."""
+"""Builds the HTML page and prints it to PDF with Edge. Follows the Mayfair Labs brand guide, light version for print."""
 import os
 import pathlib
 import re
@@ -13,8 +13,7 @@ from . import process
 BRAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand")
 TIMEOUT = 120
 
-# Colors from the brand guide's tokens.json. The page is portland, as the guide asks for print. The panels with numbers look like
-# the brand's screens: door, slate and lead, with a hairline in railing. Sizes are for print.
+# Colors from the brand guide's tokens.json: door, railing, portland, mist. The boxes with numbers are white. Sizes are for print.
 CSS = """
 @page { size: Letter; margin: 16mm 0 17mm; background: #f4f4f4;
   @bottom-right { content: counter(page) " / " counter(pages); font: 8pt "Segoe UI", system-ui, sans-serif; color: #5d6268; padding-right: 18mm; } }
@@ -36,22 +35,22 @@ li b { font-weight: 600; }
 small { color: #5d6268; font-size: 8.5pt; }
 .keep { break-inside: avoid; }
 
-.top { margin: 0 -18mm 6mm; padding: 11mm 18mm 7mm; background: #17181a; color: #f4f4f4; }
+.top { padding: 14mm 0 0; }
 .logo { display: block; height: 11mm; margin: 0 0 5mm; }
 hr { border: 0; border-top: 1px solid #5d6268; margin: 0 0 6mm; }
-.date { color: #bfc1c1; margin: 0; }
+.date { color: #5d6268; margin: 0; }
 .tiles { display: flex; gap: 3mm; margin: 5mm 0 0; break-inside: avoid; }
-.tiles div { flex: 1; padding: 2.5mm 3.5mm; border: 1px solid #5d6268; border-radius: 1.2mm; background: #222427; color: #bfc1c1;
+.tiles div { flex: 1; padding: 2.5mm 3.5mm; border: 1px solid #bfc1c1; border-radius: 1.2mm; background: #fff; color: #5d6268;
   font-size: 8.5pt; line-height: 1.35; }
-.tiles b { display: block; color: #f4f4f4; font-size: 16pt; font-weight: 600; line-height: 1.25; white-space: nowrap; }
+.tiles b { display: block; color: #17181a; font-size: 16pt; font-weight: 600; line-height: 1.25; white-space: nowrap; }
 .standouts { margin: 2mm 0 0; }
 .standouts b { font-size: 12.5pt; white-space: normal; }
 
-.panel { background: #222427; color: #f4f4f4; border: 1px solid #5d6268; border-radius: 1.2mm; margin: 3mm 0 4mm; padding: 1mm 4mm;
+.panel { background: #fff; border: 1px solid #bfc1c1; border-radius: 1.2mm; margin: 3mm 0 4mm; padding: 1mm 4mm;
   -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.panel small, .panel th { color: #bfc1c1; }
+.panel th { color: #5d6268; }
 .panel table { margin: 0; }
-.panel th, .panel td { border: 0; border-top: 1px solid #5d6268; padding: 1.6mm 3mm 1.6mm 0; vertical-align: middle; }
+.panel th, .panel td { border: 0; border-top: 1px solid #dcdddd; padding: 1.6mm 3mm 1.6mm 0; vertical-align: middle; }
 .panel th { border-top: 0; font-weight: 400; font-size: 8.5pt; }
 .panel td b { font-weight: 600; }
 .panel td.wide { width: 36%; }
@@ -59,6 +58,7 @@ td.wide { padding-right: 4mm; }
 .panel td.wide { padding-right: 7mm; }
 .bar { display: flex; align-items: center; gap: 2mm; white-space: nowrap; }
 .bar span { flex: 1; }
+.bar > span:not(.spell) { background: #ececec; border-radius: 0 0.8mm 0.8mm 0; }
 .bar span span { display: block; height: 2.6mm; min-width: 0.4mm; border-radius: 0 0.8mm 0.8mm 0; }
 .bar em { font-style: normal; width: 8mm; text-align: right; }
 .panel .bar em { width: 12mm; }
@@ -66,13 +66,13 @@ td.wide { padding-right: 4mm; }
 .mark { width: 4.2mm; height: 4.2mm; vertical-align: -0.9mm; margin-right: 1.2mm; }
 .pips .mark { margin-right: 0.8mm; }
 
-.player { display: flex; gap: 7mm; margin: 7.5mm 0 3mm; padding: 3.5mm 5mm 3.5mm 7mm; break-inside: avoid; break-after: avoid; }
+.player { display: flex; gap: 7mm; margin: 7.5mm 0 3mm; padding: 3.5mm 5mm; break-inside: avoid; break-after: avoid; }
 .player > div { flex: 1; }
 .player > div:first-child { flex: 1.15; }
 .player h2 { margin: 0; font-size: 18pt; }
 .player .role { width: 6mm; height: 6mm; vertical-align: -1mm; }
-.figures { display: flex; gap: 4.5mm; white-space: nowrap; margin-top: 3mm; font-size: 8.5pt; line-height: 1.3; color: #bfc1c1; }
-.figures b { display: block; color: #f4f4f4; font-size: 13pt; font-weight: 600; }
+.figures { display: flex; gap: 4.5mm; white-space: nowrap; margin-top: 3mm; font-size: 8.5pt; line-height: 1.3; color: #5d6268; }
+.figures b { display: block; color: #17181a; font-size: 13pt; font-weight: 600; }
 .spells { font-size: 9pt; line-height: 1.3; }
 .spells .bar { margin-top: 1.1mm; }
 .spells .bar .spell { flex: none; width: 34mm; overflow: hidden; text-overflow: ellipsis; }
@@ -91,9 +91,9 @@ td.num { white-space: nowrap; }
   font-weight: 600; text-align: center; }
 .todo li::before { content: ""; position: absolute; left: 0.5mm; top: 1mm; width: 3.4mm; height: 3.4mm;
   border: 1px solid #5d6268; border-radius: 0.8mm; }
-.strip { background: #222427; color: #f4f4f4; border-radius: 0.8mm; padding: 1mm 2.5mm 1mm 4mm; margin: 0 0 1.5mm;
+.strip { border-bottom: 1px solid #bfc1c1; padding: 0 0 0.8mm 3mm; margin: 0 0 1.5mm;
   font-size: 10pt; font-weight: 600; break-after: avoid; }
-.strip small { color: #bfc1c1; font-weight: 400; }
+.strip small { font-weight: 400; }
 .lists { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm 8mm; }
 .lists > div { break-inside: avoid; }
 footer { border-top: 1px solid #5d6268; margin-top: 8mm; padding-top: 3mm; color: #5d6268; font-size: 9pt; break-inside: avoid; }
@@ -108,9 +108,9 @@ RAID_CSS = """
 .notes .todo li { margin-bottom: 2mm; }
 """
 
-# The game's own class colors. Every player already knows them. They are only used on dark panels and next to a name.
-CLASS_COLORS = {"druid": "#ff7c0a", "hunter": "#aad372", "mage": "#3fc7eb", "paladin": "#f48cba", "priest": "#f4f4f4", "rogue": "#fff468",
-                "shaman": "#0070dd", "warlock": "#8788ee", "warrior": "#c69b6d"}
+# The game's class colors, which every player knows, made dark enough to see on white. Priests are white in the game, so grey here.
+CLASS_COLORS = {"druid": "#e06500", "hunter": "#6f9a35", "mage": "#1592b5", "paladin": "#dc5f97", "priest": "#858a90", "rogue": "#a89000",
+                "shaman": "#0070dd", "warlock": "#7374e0", "warrior": "#a87b4a"}
 # Drawn here, because not every font has these signs.
 MARKS = {"yes": ("#16a34a", "#fff", "M7 12.5l3.5 3.5L17 9"), "no": ("#ad2a31", "#fff", "M8 8l8 8M16 8l-8 8"),
          "warning": ("#ffbb33", "#17181a", "M12 6.5v7M12 17v.1"), "even": ("#5d6268", "#fff", "M7.5 12h9")}
@@ -145,12 +145,7 @@ def _table(head, rows, nowrap=(), wide=None):
 def _panel(*table, **more): return f"<div class=panel>{_table(*table, **more)}</div>"
 
 
-def _color(p): return CLASS_COLORS.get(p["class"], "#bfc1c1")
-
-
-def _edge(p, a, b):
-    """A line in the class color, from a to b mm. It stays inside the panel, because white and yellow don't show on the page."""
-    return f"background:linear-gradient(90deg,#222427 {a}mm,{_color(p)} {a}mm {b}mm,#222427 {b}mm)"
+def _color(p): return CLASS_COLORS.get(p["class"], "#5d6268")
 
 
 def _icon(p):
@@ -181,7 +176,7 @@ def _who(p, under=""):
 
 
 def _strip(p, tag="h3"):
-    return f'<{tag} class=strip style="{_edge(p, 0.6, 1.8)}">{esc(p["name"])} <small>{esc(p["role_label"])}</small></{tag}>'
+    return f'<{tag} class=strip style="border-left:1.2mm solid {_color(p)}">{esc(p["name"])} <small>{esc(p["role_label"])}</small></{tag}>'
 
 
 def _num(facts, *ids): return sum(facts["facts"][id]["num"] or 0 for id in ids if id in facts["facts"])
@@ -225,7 +220,7 @@ def _pips(b): return Html("<span class=pips>" + "".join(_mark(RESULTS.get(a["res
 
 
 def _player(facts, p):
-    """The dark panel above a player's page: a few numbers for the role, and the abilities that did the most."""
+    """The panel above a player's page: a few numbers for the role, and the abilities that did the most."""
     k = p["key"]
     text = lambda id: _text(facts, f"{k}.{id}")
     figures = {"tank": [("melee_share", "of enemy swings"), ("share", "of the damage")],
@@ -244,7 +239,7 @@ def _player(facts, p):
     most = spells[0][1]["num"] if spells else 0
     bars = f"<div class=spells><small>{title}</small>" + "".join(
         _bar(f["num"], most, _color(p), f["text"], spell) for spell, f in spells) + "</div>" if spells else ""
-    return (f'<div class="panel player" style="{_edge(p, 0.8, 2.8)}"><div><h2>{_icon(p)}{esc(p["name"])}</h2>'
+    return (f'<div class="panel player" style="border-left:2mm solid {_color(p)}"><div><h2>{_icon(p)}{esc(p["name"])}</h2>'
             f'<small>{esc(p["role_label"])}</small><div class=figures>' +
             "".join(f"<div><b>{esc(n)}</b>{esc(what)}</div>" for n, what in figures) + f"</div></div>{bars}</div>")
 
@@ -326,8 +321,8 @@ def _since(facts, report, comparison, fixes):
 
 
 def _top(facts):
-    """The dark top of the first page: the logo, a rule, the title and the main numbers."""
-    with open(os.path.join(BRAND, "logo-on-dark.svg"), encoding="utf-8") as f:
+    """The top of the first page: the logo, a rule, the title and the main numbers."""
+    with open(os.path.join(BRAND, "logo-on-light.svg"), encoding="utf-8") as f:
         logo = f.read().replace("<svg ", '<svg class="logo" ', 1)
     minutes = _text(facts, "run.minutes").replace(" minutes", " min").replace(" minute", " min")
     many = lambda id, one, more: (f"{_num(facts, id):,}", one if _num(facts, id) == 1 else more)
