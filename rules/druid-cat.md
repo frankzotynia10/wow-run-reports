@@ -82,12 +82,20 @@ value crit: 3%
 Leader of the Pack gives the group 3% critical strike chance. It does not stack with a balance druid's Moonkin Form aura.
 
 ## cat-no-tigers-fury
+status: confirmed
+source: player
+checked: 2026-12-30
+spells: Tiger's Fury, Shifting Power
+
+Tiger's Fury is not in this version of the game. It was removed during the beta and Shifting Power took its place.
+
+## cat-no-berserk
 status: unconfirmed
 source: https://wowforeverguides.com/classes/druid/feral-combat
 checked: 2026-12-30
-spells: Tiger's Fury, Berserk
+spells: Berserk
 
-Tiger's Fury and Berserk may not exist in this version of the game.
+Berserk may not exist in this version of the game.
 
 ## cat-charge-no-interrupt
 status: unconfirmed
