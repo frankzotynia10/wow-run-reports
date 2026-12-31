@@ -55,3 +55,4 @@ Assert ((Get-Content "$logs\WoWCombatLog-010530_200000.txt").Count -eq 2) 'the l
 Assert ($LASTEXITCODE -eq 2) 'a target without a folder is refused'
 Remove-Item -Recurse -Force $work
 Write-Host 'All good.'
+exit 0    # not the 2 of the last try, which a runner would take for the result
