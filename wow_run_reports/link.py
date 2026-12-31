@@ -449,6 +449,16 @@ def make_client(discord, link):
                 await interaction.response.defer(thinking=True)
                 await interaction.edit_original_response(content=await asyncio.to_thread(bot.review, interaction.id))
 
+            @self.tree.command(name="stats", description="Numbers over your recent runs, or one player's runs and fixes",
+                               guild=guild)
+            @discord.app_commands.describe(player="A character's name")
+            async def stats(interaction, player: str = ""):
+                if bot.channel not in (interaction.channel_id, getattr(interaction.channel, "parent_id", None)):
+                    await interaction.response.send_message(f"Use this in <#{link.hook['channel_id']}>.", ephemeral=True)
+                    return
+                await interaction.response.defer(thinking=True)
+                await interaction.edit_original_response(content=await asyncio.to_thread(bot.stats, player))
+
         async def _up(self):
             """After connecting, and when something about the server changed."""
             async with self.busy:
@@ -459,7 +469,7 @@ def make_client(discord, link):
                         await self.tree.sync(guild=discord.Object(int(link.hook["guild_id"])))
                         self.synced = True
                     except discord.HTTPException as e:
-                        log.warning("bot: /review could not be registered (error %s)", e.status)
+                        log.warning("bot: /review and /stats could not be registered (error %s)", e.status)
                 await link.catch_up()
 
         async def _keep_looking(self):

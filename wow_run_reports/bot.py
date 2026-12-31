@@ -15,7 +15,7 @@ import secrets
 import threading
 import time
 
-from . import answers, details, history, process, rules, writer
+from . import answers, details, history, process, rules, trends, writer
 
 log = logging.getLogger("wrr")
 DAY = 86400
@@ -563,6 +563,16 @@ class Bot:
         """Looks for a report that may have been posted, by its file name. Returns the same, or None. Raises NotSent or Unsure."""
         known = {id for messages, _ in self.store.runs().values() for id in messages}
         return self.link.find_report(os.path.basename(file), since, known)
+
+    # /stats
+
+    def stats(self, player=""):
+        """Numbers over many runs. They come from the history, not from Claude, so this needs no API key and counts for nothing."""
+        try:
+            return trends.stats(trends.Archive(self.folder, self.config["database_url"]), self.now(), player)
+        except Exception as e:
+            log.warning("bot: /stats failed: %s", e if isinstance(e, trends.Unreachable) else _where(e))
+            return "I couldn't read the run history just now. Try again in a minute."
 
     # /review
 

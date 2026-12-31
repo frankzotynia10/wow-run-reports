@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from . import details, discord, facts, history, logs, process, render, rules, writer
+from . import details, discord, facts, history, logs, process, render, rules, trends, writer
 
 log = logging.getLogger("wrr")
 RETRY = (60, 300, 900)                 # waits before the group is told
@@ -17,6 +17,7 @@ RETRY_LATER = (3600, 7200, 14400, 28800, 86400)
 POLL = 15                              # seconds between looks at the log folder
 LOOKS, LOOKING = 4, 2700               # tries and seconds to find a report that the bot may have posted, before the webhook posts it
 DAY = 86400
+HISTORY_AGAIN = (300, 900, 3600)       # waits after the database could not be reached
 LOGIN_AGAIN = {"missing": "To use your Claude login again, reinstall Claude Code.",
                "signedout": "To use your Claude login again, open a terminal and run: claude auth login",
                "used": "Reviews go back to your Claude login once the limit resets."}
@@ -59,8 +60,8 @@ class Gate:
 
 class Service:
     def __init__(self, config, now=time.time, post=discord.post, ask=None, make_pdf=render.pdf, toast=None,
-                 rules_folder=None, sleep=time.sleep, gate=None):
-        """ask: stands in for writer.Claude in tests."""
+                 rules_folder=None, sleep=time.sleep, gate=None, archive=None):
+        """ask: stands in for writer.Claude in tests. archive: stands in for the history of all runs."""
         self.sleep = sleep
         self.gate = gate or Gate()
         self.stopping = threading.Event()    # for a thread in this process; other processes use stop.request
@@ -71,6 +72,9 @@ class Service:
         self.login_trouble = ""              # why the last report needed the API key
         self.bot = None                      # posts the reports if it is set up and connected; see bot.py
         self.store = details.Store(self.dir)
+        # Every run, for the weekly digest and /stats: in the database of the settings, or in a file here.
+        self.archive = archive or trends.Archive(self.dir, config["database_url"])
+        self.history_try, self.history_fails, self.digest_try, self.clean_try = 0, 0, 0, 0
         self.outside, self.stale = config["outside_minutes"] * 60, config["stale_minutes"] * 60
         self.scans = {}
         self.next_look = 0                   # when to look for finished runs again
@@ -84,6 +88,7 @@ class Service:
     #        queue = reports to make. "by": "discord" is for /review: it has an entry of its own next to the one of the app or
     #                the owner, and never uses the Claude Code login. It neither replaces that one nor counts as its review.
     #        last = what happened to the latest report, for the tray menu
+    #        digest = the start of the Monday up to which the weekly digest has been dealt with
 
     def _read_state(self):
         for wait in (1, 5, 15, 30, None):
@@ -288,7 +293,7 @@ class Service:
         ask = functools.partial(claude, cancelled=self._report_waits) if from_discord(entry) else claude
         try:
             make_report(logs.Run.from_dict(entry["visits"]), self._work(entry), history.path(self.dir, entry["visits"][0]["instance"]),
-                        self.config, ask, self.make_pdf, self.rules_folder)
+                        self.config, ask, self.make_pdf, self.rules_folder, self.archive)
         except process.Interrupted:
             if not from_discord(entry) or self.stop_wanted():
                 raise
@@ -326,6 +331,7 @@ class Service:
         with open(os.path.join(work, "record.json"), encoding="utf-8") as f:
             record = json.load(f)
         history.write_json(history.path(self.dir, entry["visits"][0]["instance"]), record)
+        self._keep_run(entry, record)
         done = [q for q in self.state["queue"] if q is entry or not from_discord(entry) and from_discord(q)
                 and q["id"] == entry["id"] and q["encounters"] <= entry["encounters"]]
         self.state["queue"] = [q for q in self.state["queue"] if q not in done]
@@ -376,6 +382,73 @@ class Service:
         if entry.pop("bot_post", None):
             self.save()
         return self.post(self.config["discord_webhook_url"], text, file)
+
+    def _keep_run(self, entry, record):
+        """For the digest and /stats. Like the details: the review is out, so nothing here may get in the way."""
+        try:
+            if not self.archive.add(history.read_json(os.path.join(self._work(entry), "facts.json")), record["fixes"]):
+                log.warning("run %s: the database can't be reached; the run is kept here and sent later", entry["id"])
+        except Exception as e:
+            log.warning("run %s: it could not be added to the history: %s", entry["id"], describe(e))
+
+    def send_waiting(self):
+        """Runs that the database did not take when they were reviewed. It can be away for days: they wait in files here."""
+        if self.now() < self.history_try:
+            return
+        try:
+            sent = self.archive.send_waiting()
+            if sent:
+                log.info("history: %d run%s that waited went to the database", sent, "" if sent == 1 else "s")
+            self.history_fails = 0
+        except Exception as e:
+            self.history_try = self.now() + HISTORY_AGAIN[min(self.history_fails, len(HISTORY_AGAIN) - 1)]
+            if not self.history_fails:
+                log.warning("history: the database still can't be used (%s)", e if isinstance(e, trends.Unreachable) else describe(e))
+            self.history_fails += 1
+
+    def clean_logs(self):
+        """Deletes combat logs that are done with. Only if delete_logs_after_days is set, which is meant for a server that
+        gets copies of the logs: there nobody else would ever remove them."""
+        days = self.config["delete_logs_after_days"]
+        if not days or self.now() < self.clean_try:
+            return
+        self.clean_try = self.now() + 3600
+        waiting = {os.path.abspath(v["file"]) for q in self.state["queue"] for v in q["visits"]}
+        try:
+            paths = logs.log_files(self.config["log_dir"])
+        except OSError:
+            return
+        for path in paths[:-1]:    # never the newest: "review latest run" and /review need it
+            try:
+                changed = os.stat(path).st_mtime
+                if changed < min(self.now() - days * DAY, self.state["since"]) and os.path.abspath(path) not in waiting:
+                    os.remove(path)
+                    self.scans.pop(path, None)
+                    log.info("deleted a combat log that was last written %d days ago", (self.now() - changed) // DAY)
+            except OSError as e:
+                log.warning("a combat log could not be deleted (%s)", type(e).__name__)
+
+    def digest(self):
+        """Once a week, on Monday morning or as soon after as the app runs: what last week looked like."""
+        if not self.config["weekly_digest"] or is_paused(self.dir) or self.now() < self.digest_try:
+            return
+        end = trends.week_end(self.now())
+        if "digest" not in self.state:    # the first start with this: the week that is going on is the first one
+            self.state["digest"] = end
+            return self.save()
+        if self.state["digest"] >= end:
+            return
+        try:
+            text = trends.digest(self.archive, end, commands=bool(self.bot))
+            if text:
+                self.post(self.config["discord_webhook_url"], text)
+                log.info("posted the weekly digest")
+        except Exception as e:
+            self.digest_try = self.now() + 3600
+            safe = isinstance(e, (discord.DiscordError, trends.Unreachable))
+            return log.warning("the weekly digest could not be posted: %s", e if safe else describe(e))
+        self.state["digest"] = end
+        self.save()
 
     def _keep_details(self, entry):
         """For questions to the bot. The review is out already, so nothing that goes wrong here may get in the way."""
@@ -480,6 +553,9 @@ class Service:
                     if from_bot:
                         self.request_from_discord()
                     self.work_queue()
+                    self.send_waiting()
+                    self.clean_logs()
+                    self.digest()
                     self.trouble = ""
                 except Exception as e:    # a full disk or a locked file must not end the watcher
                     self.trouble = describe(e)
@@ -502,8 +578,10 @@ def from_discord(entry): return entry.get("by") == "discord"    # an entry from 
 def work_name(entry): return entry["id"] + ("-discord" if from_discord(entry) else "")
 
 
-def make_report(run, work, previous_file, config, ask, make_pdf=render.pdf, rules_folder=None):
-    """Fills the work folder. Steps that finished in an earlier try are not repeated."""
+def make_report(run, work, previous_file, config, ask, make_pdf=render.pdf, rules_folder=None, archive=None):
+    """Fills the work folder. Steps that finished in an earlier try are not repeated.
+
+    archive: all earlier runs, for the table of the last few. The writer never sees it."""
     os.makedirs(work, exist_ok=True)
     file = lambda name: os.path.join(work, name)
 
@@ -534,16 +612,23 @@ def make_report(run, work, previous_file, config, ask, make_pdf=render.pdf, rule
         comparison = history.compare(data, previous)
         by_player = {p["key"]: rules.for_spec(all_rules, p["class"], p["spec"]) for p in data["players"]}
         report = writer.write(data, by_player, comparison, config, ask, log.info)
-        history.write_json(file("report.json"), {"report": report, "comparison": comparison})
+        history.write_json(file("report.json"), {"report": report, "comparison": comparison, "trend": _trend(archive, data)})
         history.write_json(file("record.json"), history.record(data, report, previous))
     out = file(pdf_name(data))
     if not os.path.exists(out):
         done = read("report.json")
         with open(file("report.html"), "w", encoding="utf-8") as f:
-            f.write(render.html(data, done["report"], done["comparison"]))
+            f.write(render.html(data, done["report"], done["comparison"], done.get("trend")))
         make_pdf(file("report.html"), out + ".tmp.pdf", config["browser_path"])
         os.replace(out + ".tmp.pdf", out)
     return out
+
+
+def _trend(archive, data):
+    try:
+        return trends.table(archive, data) if archive else None
+    except Exception as e:    # the review does without
+        log.warning("run %s: no table of the last runs: %s", data["run_id"], describe(e))
 
 
 def plain(text):

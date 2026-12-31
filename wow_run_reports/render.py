@@ -244,10 +244,10 @@ def _player(facts, p):
             "".join(f"<div><b>{esc(n)}</b>{esc(what)}</div>" for n, what in figures) + f"</div></div>{bars}</div>")
 
 
-def html(facts, report, comparison=None):
-    """Everything that comes from the log or the writer goes through esc()."""
+def html(facts, report, comparison=None, trend=None):
+    """Everything that comes from the log or the writer goes through esc(). trend: see trends.table()."""
     if facts.get("raid"):
-        return _page(facts, _raid(facts, report, comparison), CSS + RAID_CSS)
+        return _page(facts, _raid(facts, report, comparison, trend), CSS + RAID_CSS)
     f = facts["facts"]
     sections = {p["player"]: p for p in report["players"]}
     # Tank, healer, then damage, most damage first.
@@ -269,6 +269,7 @@ def html(facts, report, comparison=None):
 
     if comparison:
         out += _since(facts, report, comparison, comparison["fixes"])
+    out += _trend(trend, "dungeon")
 
     for p in order:
         s = sections[p["key"]]
@@ -320,6 +321,13 @@ def _since(facts, report, comparison, fixes):
     return out
 
 
+def _trend(trend, place):
+    if not trend or not trend["rows"]:
+        return []
+    return [f"<div class=keep><h2>Your last {len(trend['dates'])} runs of this {place}</h2>" +
+            _table(["", *trend["dates"]], trend["rows"], tuple(range(1, len(trend["dates"]) + 1))) + "</div>"]
+
+
 def _top(facts):
     """The top of the first page: the logo, a rule, the title and the main numbers."""
     with open(os.path.join(BRAND, "logo-on-light.svg"), encoding="utf-8") as f:
@@ -346,7 +354,7 @@ def _page(facts, out, css=CSS):
 GROUPS = (("tank", "Tanks"), ("healer", "Healers"), ("damage", "Damage"))
 
 
-def _raid(facts, report, comparison):
+def _raid(facts, report, comparison, trend=None):
     """The raid and its bosses first, then a table for each role and a short note for each player."""
     f = facts["facts"]
     text = lambda id: _text(facts, id)
@@ -368,6 +376,7 @@ def _raid(facts, report, comparison):
         same = [x["player"] for x in comparison["fixes"] if x not in changed]
         if same:
             out.append(f"<p>About the same as last time: {esc(', '.join(same))}.</p>")
+    out += _trend(trend, "raid")
 
     written = {b["boss"]: b for b in report["bosses"]}
     for b in facts["bosses"]:
@@ -451,7 +460,9 @@ def pdf(html_file, pdf_file, configured=""):
     # Its own profile, so an Edge window that is already open does not swallow the command.
     profile = tempfile.mkdtemp(prefix="browser-", dir=folder)
     try:
-        process.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+        # A container has no sandbox for the browser to use: there WRR_BROWSER_ARGS is --no-sandbox. The page is our own file.
+        process.run([browser, *os.environ.get("WRR_BROWSER_ARGS", "").split(),
+                     "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                      "--disable-extensions", f"--user-data-dir={profile}", "--no-pdf-header-footer",
                      f"--print-to-pdf={os.path.abspath(pdf_file)}", pathlib.Path(html_file).absolute().as_uri()],
                     TIMEOUT)

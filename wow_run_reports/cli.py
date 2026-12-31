@@ -7,8 +7,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 
-from . import __version__, api, config, desktop, discord, install, logs, process, render, rules, service, writer
+from . import __version__, api, client, config, desktop, discord, install, logs, process, render, rules, service, trends, writer
 
 log = logging.getLogger("wrr")
 MADE = re.compile(r"^(?:facts|record|report|details)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
@@ -95,6 +96,26 @@ def tray():
         return 1
     # The lock is not released here: Windows does that when the process is gone, and the installer waits for that.
     return 0
+
+
+def serve():
+    """The app without an icon, for a server. See server.py."""
+    folder = config.data_dir()
+    lock = service.Lock(folder)
+    if not lock.take():
+        say("Already running.")
+        return 1
+    start_log(folder)
+    log.info("version %s", __version__)
+    try:
+        from . import server
+        rules.prepare_own()
+        return server.run(lock)
+    except Exception as e:
+        log.error("the server stopped: %s", service.describe(e))
+        return 1
+    finally:
+        lock.release()
 
 
 def stop(wait):
@@ -192,6 +213,9 @@ def check_rules():
 
 def checks(settings):
     """Yields (True, False or None for a remark, text)."""
+    if settings["server"]:    # the reviews are made on a server; this PC only copies its logs there
+        yield from server_checks(settings)
+        return
     works = False
     for ok, text in api_checks(settings):
         works = bool(settings["claude_api_key"]) and ok    # the last one is about the key
@@ -206,9 +230,28 @@ def checks(settings):
     yield (True, "Discord webhook is set") if settings["discord_webhook_url"] else \
         (False, "No Discord webhook is set. Add it in Settings.")
     yield from bot_checks(settings)
+    yield from history_checks(settings)
     problems = rules.load()[1]
     yield (False, f"{len(problems)} problems in the rules files. Run: check-rules") if problems else \
         (True, "Rules files are OK")
+
+
+def server_checks(settings):
+    try:
+        yield True, f"Log folder found, {len(logs.log_files(settings['log_dir']))} combat logs in it"
+    except OSError:
+        yield False, "Can't open the combat log folder. Check it in Settings."
+    link = client.Client(settings)
+    found = [name for name in ("ssh", "scp") if link.find(name)]
+    if len(found) < 2:
+        yield False, client.NO_SSH
+        return
+    yield True, "ssh and scp found"
+    link.ask_server()
+    state, text = link.link
+    yield state == "connected", {"connected": "The server answers and the app on it is running",
+                                 "offline": "Can't reach the server. Check the Server setting, and that this works without a "
+                                            "password: ssh " + link.login}.get(state, text[:1].upper() + text[1:])
 
 
 def api_checks(settings):
@@ -275,6 +318,27 @@ def bot_checks(settings):
             if e.rejected else f"The bot token could not be checked: {e}"
 
 
+def history_checks(settings):
+    where = "the database" if settings["database_url"] else "a file on this PC"
+    try:
+        yield True, f"Run history: {trends.Archive(settings['data_dir'], settings['database_url']).count()} runs in {where}"
+    except Exception as e:    # its text could hold the address
+        yield False, f"The run history in {where} can't be used ({e if isinstance(e, trends.Unreachable) else type(e).__name__}). " + (
+            "Check the database URL in Settings, and that the server takes connections from here. Reviews still work: "
+            "runs wait and go to the database once it does." if settings["database_url"] else "")
+    if not settings["database_url"]:
+        yield None, "No database is set, so the run history is a file in the data folder. That's fine."
+
+
+def stats(settings, player):
+    try:
+        say(trends.stats(trends.Archive(settings["data_dir"], settings["database_url"]), time.time(), player))
+        return 0
+    except trends.Unreachable as e:
+        say(f"PROBLEM The run history can't be read ({e}).")
+        return 1
+
+
 def line(ok, text): return f"{'note   ' if ok is None else 'ok     ' if ok else 'PROBLEM'} {text}"
 
 
@@ -310,6 +374,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
     sub.add_parser("tray", help="wait for finished runs and post their reviews, with an icon near the clock")
     sub.add_parser("watch", help="the same without an icon")
+    sub.add_parser("serve", help="the whole app without an icon, for a server or container: notifications go to Discord")
     now = sub.add_parser("run-now", help="review the latest run right away")
     now.add_argument("--no-post", action="store_true", help="only make the files, post nothing, change no state")
     now.add_argument("--log", nargs="+", metavar="FILE", help="use these combat logs instead of the log folder")
@@ -318,6 +383,8 @@ def main(argv=None):
     now.add_argument("--rules", metavar="DIR", help="use another folder of rules files")
     doc = sub.add_parser("doctor", help="check that everything is in place")
     doc.add_argument("--test-post", action="store_true", help="also post a test message to Discord")
+    numbers = sub.add_parser("stats", help="numbers over your recent runs, like /stats in Discord")
+    numbers.add_argument("player", nargs="?", default="", help="a character's name, for their runs and fixes")
     sub.add_parser("check-rules", help="look for mistakes in the rules files")
     window = sub.add_parser("settings", help="open the settings window")
     window.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
@@ -332,6 +399,8 @@ def main(argv=None):
         return check_rules()
     if args.command == "tray":
         return tray()
+    if args.command == "serve":
+        return serve()
     if args.command == "stop":
         return stop(args.wait)
     if args.command == "settings":
@@ -349,6 +418,8 @@ def main(argv=None):
         return 1
     if args.command == "doctor":
         return doctor(settings, args.test_post)
+    if args.command == "stats":
+        return stats(settings, args.player)
     if args.command == "run-now" and args.no_post:
         start_log(None)
         return trial(settings, args)

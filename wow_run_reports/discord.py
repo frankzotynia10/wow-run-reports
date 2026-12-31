@@ -11,7 +11,8 @@ from . import __version__
 MAX_WAIT = 60    # longest rate limit to sit out here; longer ones go back to the queue
 AGENT = f"DiscordBot (wow-run-reports, {__version__})"
 API = "https://discord.com/api/v10"
-SECRETS = re.compile(r"https?://\S*webhooks\S*|[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}|sk-ant-[\w-]+", re.I)    # webhooks, bot tokens, API keys
+SECRETS = re.compile(r"https?://\S*webhooks\S*|[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}|sk-ant-[\w-]+|postgres(?:ql)?://\S+",
+                     re.I)    # webhooks, bot tokens, API keys, the database
 
 
 def redact(text):

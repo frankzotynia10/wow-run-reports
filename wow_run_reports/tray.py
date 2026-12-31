@@ -5,7 +5,7 @@ import os
 import threading
 import time
 
-from . import __version__, bot, config, desktop, history, process, rules, service, settings, update
+from . import __version__, bot, client, config, desktop, history, process, rules, service, settings, update
 
 log = logging.getLogger("wrr")
 TITLE = "WoW run reports"
@@ -17,7 +17,7 @@ INSTALLING = 600         # how long the installer gets to stop us before it coun
 @dataclasses.dataclass(frozen=True)
 class View:
     """Everything the icon and the menu show."""
-    state: str           # "watching", "writing", "problem" or "paused", see icons.py
+    state: str           # "watching", "writing", "problem" or "paused"; with a server "connected", "warning" or "offline"
     headline: str
     last: str
     paused: bool
@@ -32,6 +32,7 @@ class View:
 class Controller:
     def __init__(self, lock, notify, make_service=service.Service, now=time.time, launch=desktop.launch, make_bot=bot.Bot):
         self.lock, self.notify, self.make_service, self.make_bot = lock, notify, make_service, make_bot
+        self.make_client = client.Client
         self.bot_problem = ""                # why there is no bot, although there should be one
         self.now, self.launch = now, launch
         self.dir = os.path.dirname(lock.path)
@@ -67,17 +68,21 @@ class Controller:
         """Returns True if it should be started again, with the settings as they are then."""
         try:
             found = config.load()
-            self.setting_problem = "" if found["discord_webhook_url"] else "no Discord webhook is set, open Settings"
+            self.setting_problem = "" if found["discord_webhook_url"] or found["server"] else \
+                "no Discord webhook is set, open Settings"
         except config.ConfigError as e:
             log.error("settings: %s", e)
             self.setting_problem = str(e).rstrip(".") + "; open Settings"
             return self._wait_for_settings()
         self._use_folder(found["data_dir"])
-        self.service = self.make_service(found, toast=self.notify, gate=self.gate)
+        # With a server in the settings, the reviews are made there: this PC copies its logs and shows how the server is doing.
+        make = self.make_client if found["server"] else self.make_service
+        self.service = make(found, toast=self.notify, gate=self.gate)
         if self.quitting.is_set():    # quit() may have come before there was a service to stop
             return False
         self.crash = ""
-        self._start_bot(found)
+        if not found["server"]:
+            self._start_bot(found)
         try:
             return self.service.watch(self._restart)
         finally:
@@ -152,6 +157,9 @@ class Controller:
             state, headline = "paused", "stopping"
         elif entry:
             state, headline = "writing", f"writing the review for {service.plain(entry['name'])}"
+        elif self.remote() and not problem:
+            state, headline = s.link if not paused else ("paused", "paused, logs are not copied")
+            return View(state, headline, s.last, paused, *self._update_item(entry), s.server_last or "Server: no news yet")
         elif problem:
             state, headline = "problem", problem
         elif paused:
@@ -159,6 +167,8 @@ class Controller:
         else:
             state, headline = "watching", "watching for finished runs"
         return View(state, headline, self._last(s), paused, *self._update_item(entry), self._bot_line())
+
+    def remote(self): return isinstance(self.service, client.Client)
 
     def _problem(self, s):
         if self.crash:
@@ -202,6 +212,14 @@ class Controller:
 
     def menu(self, view):
         """[(text, action or None)], with None for a line between items. The first one is also what a click does."""
+        if self.remote():
+            return [
+                (view.headline[:1].upper() + view.headline[1:], self.say_status), None,
+                ("Copy logs now", self.review), (view.last, None), ("On the server: " + view.bot, None), None,
+                ("Settings", self.open_settings), ("Log", self.open_log), None,
+                ("Resume" if view.paused else "Pause", self.toggle_pause),
+                (view.update, self.update_clicked if view.can_update else None), None,
+                (f"Quit {TITLE} {__version__}", self.quit)]
         return [
             (view.headline[:1].upper() + view.headline[1:], self.say_status), None,
             ("Review latest run now", self.review), (view.last, None), (view.bot, self.say_bot), None,
@@ -386,7 +404,7 @@ def run(lock):
 
     from . import icons
 
-    pictures = {state: icons.draw(state) for state in ("watching", "writing", "problem", "paused")}
+    pictures = {state: icons.draw(state) for state in ("watching", "writing", "problem", "paused", "connected", "warning", "offline")}
     icon = pystray.Icon("wow-run-reports", pictures["watching"], TITLE)
 
     def notify(text):

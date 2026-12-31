@@ -7,7 +7,7 @@ import unittest
 import urllib.error
 from unittest import mock
 
-from wow_run_reports import cli, config, discord, history, render, service, writer
+from wow_run_reports import cli, config, discord, history, render, service, trends, writer
 from tests.fixture import EPOCH, TANK, Log, dungeon, mob, raid, raid_report
 from tests.test_logs import Folder
 from tests.test_report import good
@@ -84,7 +84,8 @@ class Watcher(Folder):
         """A new process: nothing survives but the files."""
         settings = {**config.DEFAULTS, "log_dir": self.dir, "data_dir": self.data, "discord_webhook_url": URL}
         self.service = service.Service(settings, now=lambda: self.clock, post=self.post, ask=self.ask, make_pdf=self.make_pdf,
-                                       toast=self.toasts.append, rules_folder=self.dir, sleep=self.sleeps.append)
+                                       toast=self.toasts.append, rules_folder=self.dir, sleep=self.sleeps.append,
+                                       archive=self.archive() if hasattr(self, "archive") else None)
 
     def post(self, url, text, file=None):
         if self.discord_error:
@@ -121,6 +122,134 @@ class Watcher(Folder):
         self.at(2800)
         self.at(90000)
         self.assertEqual(len(self.posts), 1)
+
+    def test_every_run_goes_in_the_history(self):
+        dungeon().save(self.dir)
+        self.at(2700)
+        run, = trends.Archive(self.data).runs()
+        self.assertEqual((run["dungeon"], run["facts"]["run.wipes"]["num"], len(run["players"])), ("Test Cavern", 2, 3))
+        self.assertEqual({f["player"] for f in run["fixes"]}, {p["key"] for p in run["players"]})
+        self.assertTrue(self.service.request_latest())    # the button: the same run again
+        self.at(2800)
+        self.assertEqual((len(self.posts), len(trends.Archive(self.data).runs())), (2, 1))
+
+    def test_the_third_run_of_a_dungeon_shows_the_last_ones_side_by_side(self):
+        seen = []
+
+        def make_pdf(html, pdf, browser):
+            with open(html, encoding="utf-8") as f:
+                seen.append(f.read())
+            self.make_pdf(html, pdf, browser)
+        self.service.make_pdf = make_pdf
+        dungeon().save(self.dir)
+        self.at(2700)
+        first, = self.service.archive.runs()
+        for days in (-14, -7):    # two earlier weeks
+            self.service.archive.add({**first, "run_id": f"901-{days}", "ended": first["ended"] + days * 86400,
+                                      "short_date": f"Dec {29 + days // 7 * 7 - 7}"}, [])
+        self.assertNotIn("Your last", seen[0])
+        self.assertTrue(self.service.request_latest())
+        self.at(2800)
+        self.assertIn("<h2>Your last 3 runs of this dungeon</h2>", seen[1])
+        self.assertIn("<th>Dec 8</th><th>Dec 15</th><th>Jan 5</th>", seen[1])
+        self.assertIn("<td>Fenna, share of damage</td><td class=num>68.0%</td><td class=num>68.0%</td><td class=num>68.0%</td>", seen[1])
+        self.assertEqual(len(self.service.archive.runs()), 3)
+
+    def test_a_history_that_cannot_be_written_does_not_stop_the_review(self):
+        os.makedirs(os.path.join(self.data, "history.db"))    # a folder where the file should be
+        dungeon().save(self.dir)
+        self.at(2700)
+        self.at(2800)
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.service.state["queue"], [])
+
+    def test_the_weekly_digest(self):
+        dungeon().save(self.dir)
+        self.at(2700)
+        self.service.digest()    # the first look only notes the week
+        monday = trends.week_end(self.clock + 7 * 86400)
+        self.clock = monday + 8 * 3600
+        self.service.digest()
+        self.assertEqual(len(self.posts), 1)
+        self.clock = monday + 9 * 3600
+        self.discord_error = discord.DiscordError("Discord can't be reached", unreachable=True)
+        self.service.digest()
+        self.discord_error = None
+        self.service.digest()    # not again right away
+        self.assertEqual(len(self.posts), 1)
+        self.clock += 3601
+        self.service.digest()
+        self.service.digest()
+        self.start()
+        self.service.digest()
+        self.assertEqual(len(self.posts), 2)
+        self.assertIn("**The week in runs, ", self.posts[1][0])
+        self.assertIn("1 run and 0.5 hours inside: 1 boss killed, 2 wipes", self.posts[1][0])
+        self.assertIsNone(self.posts[1][1])
+        self.clock += 7 * 86400    # a week without runs
+        self.service.digest()
+        self.assertEqual((len(self.posts), self.service.state["digest"]), (2, trends.week_end(self.clock)))
+
+    def test_no_digest_when_it_is_turned_off_or_paused(self):
+        dungeon().save(self.dir)
+        self.at(2700)
+        self.service.digest()
+        self.clock = trends.week_end(self.clock + 7 * 86400) + 10 * 3600
+        service.set_paused(self.data, True)
+        self.service.digest()
+        service.set_paused(self.data, False)
+        self.service.config["weekly_digest"] = False
+        self.service.digest()
+        self.assertEqual(len(self.posts), 1)
+        self.service.config["weekly_digest"] = True
+        self.service.digest()
+        self.assertEqual(len(self.posts), 2)
+
+    def test_with_a_database_every_run_gets_there_once_it_can_be_reached(self):
+        from tests.test_trends import URL as DATABASE, FakePostgres
+        server = FakePostgres()
+        server.file, server.down = os.path.join(self.dir, "server.db"), True
+        self.archive = lambda: trends.Archive(self.data, DATABASE, server)
+        self.start()
+        dungeon().save(self.dir)
+        with self.assertLogs("wrr", "WARNING") as logged:
+            self.at(2700)
+            self.service.send_waiting()
+            self.service.send_waiting()
+        self.assertEqual(len(self.posts), 1)    # the review does not wait for the database
+        self.assertEqual(self.service.state["queue"], [])
+        self.assertEqual(len(server.asked), 3)    # the table of the last runs, the run itself, and one more try: not at every look
+        for line in logged.output:
+            self.assertNotIn("secret", line)
+            self.assertNotIn("db.example", line)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "history.db")))
+        server.down = False
+        self.start()    # the run that waits survives a restart
+        self.service.send_waiting()
+        self.assertEqual([r[2] for r in server.rows("wow_runs")], ["Test Cavern"])
+        self.service.digest()
+        self.clock = trends.week_end(self.clock + 7 * 86400) + 10 * 3600
+        self.service.digest()
+        self.assertIn("1 run and 0.5 hours inside", self.posts[1][0])
+
+    def test_the_digest_waits_for_the_database(self):
+        from tests.test_trends import URL as DATABASE, FakePostgres
+        server = FakePostgres()
+        server.file = os.path.join(self.dir, "server.db")
+        self.archive = lambda: trends.Archive(self.data, DATABASE, server)
+        self.start()
+        dungeon().save(self.dir)
+        self.at(2700)
+        self.service.digest()
+        self.clock = trends.week_end(self.clock + 7 * 86400) + 10 * 3600
+        server.down = True
+        with self.assertLogs("wrr", "WARNING") as logged:
+            self.service.digest()
+        self.assertNotIn("db.example", logged.output[0])
+        server.down = False
+        self.clock += 3601
+        self.service.digest()
+        self.assertEqual(len(self.posts), 2)
 
     def test_old_runs_are_left_alone_on_first_start(self):
         dungeon().save(self.dir)

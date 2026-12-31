@@ -470,6 +470,18 @@ class NewSettings(Home):
         self.assertEqual((found["discord_bot_token"], found["claude_api_key"], found["discord_webhook_url"]), ("", "", URL))
         self.assertTrue(os.path.exists(service.request_file(self.data, "reload")) or not os.path.isdir(self.data))
 
+    def test_the_external_database(self):
+        address = "postgresql://wow:secret-word@db.example/runs?sslmode=require"
+        self.assertEqual(self.save(webhook=URL, database=f" {address} "), "")
+        self.assertEqual(self.save(), "")    # blank keeps it
+        self.assertEqual(config.load()["database_url"], address)
+        for wrong in ("db.example", "mysql://wow:secret-word@db.example/runs", "postgresql://wow:secret-word@db.example"):
+            said = self.save(database=wrong)
+            self.assertIn("The database URL must look like postgresql://user:password@host:5432/database.", said)
+            self.assertNotIn("secret", said)
+        self.assertEqual(self.save(forget={"database_url"}), "")
+        self.assertEqual(config.load()["database_url"], "")
+
     def test_the_token_of_a_login_is_not_a_key(self):
         self.write(self.config, json.dumps({"claude_api_key": "sk-ant-oat01-secret-secret-secret-secret"}))
         with self.assertRaises(config.ConfigError) as e:

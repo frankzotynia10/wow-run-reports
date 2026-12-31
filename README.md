@@ -10,6 +10,9 @@ your friends can ask questions about a run and correct the rules behind the advi
 - Game mechanics are only explained when they're in the files in `rules/`. Anything else is worded as a question.
 - Your combat logs are only read, never changed or deleted.
 
+Would you rather not run it on your gaming PC? It also runs in a container on a server, with the PC only copying its
+logs over. See [Running it on a server](docs/server.md).
+
 <img src="docs/tray-menu.png" alt="The tray menu of the app" width="245">
 
 <p>
@@ -60,6 +63,7 @@ right-click it for the menu.
 | Three dots | Writing a review |
 | Exclamation mark | Something's wrong. Hover over the icon to see what. |
 | Two bars | Paused |
+| Green check, yellow exclamation mark or red bar | Only with [a server](docs/server.md): connected, something needs a look, or no connection. |
 
 | Menu item | What it does |
 | --- | --- |
@@ -124,6 +128,10 @@ uses the key and shows a notification.
   who created it in the Developer Portal, or the members of the team that owns it, except read-only ones. An approved rule
   is saved in your rules folder and applies from the next review.
 - **Get a review:** `/review` reviews the latest run again.
+- **See the numbers:** `/stats` shows the last 30 days: runs, bosses, wipes and deaths, a line for each player, and how the
+  fixes from earlier reviews are going. `/stats player:<name>` shows one player's last 8 runs and their fixes. These
+  numbers come from the [run history](#run-history), not from Claude, so `/stats` works without an API key and doesn't
+  count toward the daily limit.
 
 Answers follow the same rules as reviews. If the log doesn't show something, the bot says so. If its answer doesn't pass
 the checks, it tells you it couldn't find a reliable answer instead of guessing.
@@ -140,6 +148,47 @@ the checks, it tells you it couldn't find a reliable answer instead of guessing.
   answer, the bot keeps it and posts it once it can, also within 24 hours. `/review` only works while the bot is online.
 - It knows the last 20 reviewed runs, starting with version 1.1.0.
 
+## Run history
+
+The app keeps the facts of every run it reviews. Runs are kept from the first review after you update to a version with
+run history. The few runs an older version still had are taken over.
+
+- **Weekly digest:** on Monday at 9 in the morning, or the next time the app runs after that, it posts a short message
+  about last week: runs, bosses killed, wipes, deaths, the week before for comparison, and which fixes are working. A
+  week without runs gets no message. Turn it off with `weekly_digest` in `config.json`.
+- **Fixes over time:** a fix is followed from the first review that gave it to the latest run of the same dungeon or
+  raid. Different dungeons aren't compared with each other.
+- **In the review:** from the third run of a dungeon or raid, the review has a table with your last runs there side by
+  side, up to five.
+- **`/stats`** in Discord, or `wrr.exe stats` and `wrr.exe stats <name>` in a terminal.
+
+### Where it's kept
+
+Without a database in Settings, the history is `data/history.db`, a SQLite file on your PC.
+
+To keep it in PostgreSQL instead, enter the address in Settings under "Database":
+
+```
+postgresql://user:password@host:5432/database
+```
+
+Add `?sslmode=require` for an encrypted connection, or `?sslmode=verify-full` to check the server's certificate as well.
+The user needs the right to create tables in that database.
+
+The history then lives only in that database, and no `history.db` is written. Reviews never wait for it: if the server
+can't be reached when a review is posted, the run is put in `data/history-waiting` and sent once the server is back.
+While it's away, `/stats` says so and the digest waits. Runs aren't moved from one place to the other when you change
+the setting.
+
+| Table | What's in it |
+| --- | --- |
+| `wow_runs` | One row per run: `run_id`, `instance`, `dungeon`, `raid` (0 or 1), `started` and `ended` (Unix time), `date`. |
+| `wow_players` | Who was in a run: `key` (the name in lower case), `name`, `class`, `spec`, `role`. |
+| `wow_facts` | Every number of a run: `id` such as `run.wipes` or `<player key>.deaths`, `num`, `kind`, `text` as shown in the review, `label`. Rows with `rest` = 1 are the ends of long lists. |
+| `wow_fixes` | The fixes a review gave: `player`, `fix`, the `metric` it is measured by and the `goal` (higher or lower). |
+
+The tables are the same in both, so a dashboard or your own tools can read either one.
+
 ## Your own rules
 
 The app comes with the rules in `rules/`. To change one, open "Rules folder" in the tray menu and put your version in a
@@ -153,7 +202,7 @@ Corrections you approve in Discord are saved in the same folder.
 
 Right-click the tray icon and choose Settings for the ones you're likely to change. All of them are in
 `%LOCALAPPDATA%\WoW run reports\config.json`. If you edit that file, quit the app and start it again. Don't share it: it
-holds your webhook URL, bot token and API key.
+holds your webhook URL, bot token, API key and the password of your database.
 
 | Setting | In the window | Meaning |
 | --- | --- | --- |
@@ -168,6 +217,10 @@ holds your webhook URL, bot token and API key.
 | `stale_minutes` | | How long the log can be silent before a run is over. The default is 30. |
 | `claude_path`, `browser_path` | | Only needed if the app can't find Claude Code or your browser. |
 | `data_dir` | | Where the app keeps its data. Blank means the `data` folder next to `config.json`. |
+| `weekly_digest` | | `true` or `false`: post the [weekly digest](#run-history). The default is `true`. |
+| `server` | Server | If the reviews are made on [a server](docs/server.md): `user@server:/folder` for the combat logs. The app then only copies new logs there over ssh and shows how the server is doing: green for connected, yellow for a problem, red for no connection. The other settings are not used on this PC. |
+| `delete_logs_after_days` | | Deletes combat logs this many days after they were last written. The default is 0: never. Meant for [a server](docs/server.md) that gets copies of your logs. Don't set it on your gaming PC unless you want the game's own logs deleted. |
+| `database_url` | Database | A PostgreSQL database for the run history. Blank keeps it in a file on your PC. See [Where it's kept](#where-its-kept). |
 
 You can also turn "Start when I sign in to Windows" on or off in the window. Windows stores that setting, so it isn't in the file.
 
@@ -184,8 +237,8 @@ The SHA-256 catches a damaged download. It can't protect you if someone tampers 
 
 ## Troubleshooting
 
-Run this in a terminal. It checks Claude Code, the API key, the browser, the log folder, the webhook setting, the bot and the
-rules:
+Run this in a terminal. It checks Claude Code, the API key, the browser, the log folder, the webhook setting, the bot, the run
+history and the rules:
 
 ```
 & "$env:LOCALAPPDATA\Programs\WoW run reports\wrr.exe" doctor
@@ -218,12 +271,14 @@ What stays on your PC, in `%LOCALAPPDATA%\WoW run reports`:
 
 - `data/history` has one file per dungeon or raid with the facts and fixes of the latest run and the one before it. That's what
   "since last time" compares with.
+- `data/history.db` has the facts and fixes of every reviewed run, with character names, unless you set a database. See
+  [Run history](#run-history).
 - `data/runs` has the details of the last 20 reviewed runs, for questions: deaths, pulls, who cast what, the review text
   and the ids of the Discord messages. Each file is about 150 KB, and larger for a raid. It never contains lines copied from the combat log.
 - `data/bot.json` has the ids of the messages the bot has handled, today's count, the last 50 rule changes people
   suggested and answers that still have to be posted.
-- `data/state.json` is the queue, and `data/wrr.log` is the log. The log never contains your webhook URL, bot token or
-  API key.
+- `data/state.json` is the queue, and `data/wrr.log` is the log. The log never contains your webhook URL, bot token,
+  API key or database address.
 - The PDF and its working files are deleted once the review is posted.
 
 What's sent out:
@@ -233,7 +288,8 @@ What's sent out:
 - **To Anthropic, for a question:** the saved details of that run, the rules, the question, the Discord name of the person
   asking and the last few messages in the thread.
 - **To Discord:** the review as a PDF, short comments when a review fails, and what the bot says: answers, suggested
-  rule changes and replies to `/review`.
+  rule changes, replies to `/review` and `/stats`, and the weekly digest.
+- **To your database, if you set one:** the facts and fixes of every run, with character names.
 - **To GitHub:** only the daily update check. It says nothing about you or your PC.
 
 Combat logs never leave your PC.
