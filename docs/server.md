@@ -69,7 +69,8 @@ Without a token, set `CLAUDE_API_KEY` and reviews are written with the key, bill
 
 ## 2. The gaming PC
 
-`scripts/sync-logs.ps1` copies new combat logs to the server with `scp`. It changes and deletes nothing on the PC.
+The tray app stays on the gaming PC. With a server in its settings it writes no reviews: it copies new combat logs to
+the server with `scp` and shows how the server is doing. It changes and deletes nothing in the Logs folder.
 
 1. Make an SSH key if you have none, and let the server accept it:
 
@@ -78,23 +79,29 @@ Without a token, set `CLAUDE_API_KEY` and reviews are written with the key, bill
    type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh user@server "cat >> ~/.ssh/authorized_keys"
    ```
 
-   Use a key without a passphrase, or one that your ssh-agent holds, because the copy runs without you. The user on the
-   server has to be able to write to the logs folder, and so does user 1000 of the container: the simplest is to make
-   that user the owner and add your SSH user to its group, with the folder writable for the group.
+   Use a key without a passphrase, or one that your ssh-agent holds, because the copy runs without you. Connect once
+   by hand (`ssh user@server`) to accept the server's host key. The user on the server has to be able to write to the
+   logs folder, and so does user 1000 of the container: the simplest is to make that user the owner and add your SSH
+   user to its group, with the folder writable for the group.
 
-2. Download `sync-logs.ps1`, keep it somewhere it can stay, and run it once in PowerShell:
+2. Right-click the tray icon, open Settings and fill in "Server" with `user@server:/path/to/wow-run-reports/logs`.
+   That is the `logs` folder next to `compose.yaml`. Save.
 
-   ```
-   .\sync-logs.ps1 -Target user@server:/path/to/wow-run-reports/logs -Install
-   ```
+The badge on the tray icon is the state of the link:
 
-   Add `-LogDir` if your Logs folder isn't `D:\battle.net\World of Warcraft\_forever_\Logs`.
+| Badge | Meaning |
+| --- | --- |
+| Green check | Connected. The app on the server is running and has nothing to report. |
+| Yellow exclamation mark | Something needs a look: the server reports a problem (a late review, a setting), the app on it has stopped, or a log could not be copied. The first line of the menu says which. |
+| Red bar | No connection to the server. Logs wait on this PC and are copied when it is back. |
 
-Windows now runs it every five minutes, without a window. A log is copied once the game has left it alone for two
-minutes, which is what happens when you leave a dungeon with an addon that turns logging off, or once the game is
-closed. So a run costs one copy and its review arrives a few minutes later. Logs older than three days are never copied.
+The app looks every 30 seconds. A log is copied once the game has left it alone for two minutes, which is what happens
+when you leave a dungeon with an addon that turns logging off, or once the game is closed. So a run costs one copy and
+its review arrives a few minutes later. "Copy logs now" in the menu doesn't wait. Logs older than three days are never
+copied. Pause stops the copying. `wrr doctor` on the PC checks ssh and the link.
 
-What it did is in `%LOCALAPPDATA%\WoW run reports sync\sync.log`. To stop it: `.\sync-logs.ps1 -Remove`.
+The server tells the tray app how it is doing through a small file, `wrr-status.json`, that it writes into the logs
+folder every 15 seconds. The Discord webhook, tokens and database address are only on the server.
 
 ## What the server does with the logs
 
@@ -116,4 +123,5 @@ What it did is in `%LOCALAPPDATA%\WoW run reports sync\sync.log`. To stop it: `.
 Other settings from the [table in the README](../README.md#settings) go in `config/config.json`, or in the environment
 as `WRR_` plus the name in capitals, such as `WRR_OUTSIDE_MINUTES`. The environment wins.
 
-Don't run the tray app on the gaming PC for the same Discord channel at the same time, or every review arrives twice.
+On the gaming PC the tray app must have "Server" filled in. Without it, it writes reviews itself and every review
+arrives twice.

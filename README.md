@@ -63,6 +63,7 @@ right-click it for the menu.
 | Three dots | Writing a review |
 | Exclamation mark | Something's wrong. Hover over the icon to see what. |
 | Two bars | Paused |
+| Green check, yellow exclamation mark or red bar | Only with [a server](docs/server.md): connected, something needs a look, or no connection. |
 
 | Menu item | What it does |
 | --- | --- |
@@ -217,6 +218,7 @@ holds your webhook URL, bot token, API key and the password of your database.
 | `claude_path`, `browser_path` | | Only needed if the app can't find Claude Code or your browser. |
 | `data_dir` | | Where the app keeps its data. Blank means the `data` folder next to `config.json`. |
 | `weekly_digest` | | `true` or `false`: post the [weekly digest](#run-history). The default is `true`. |
+| `server` | Server | If the reviews are made on [a server](docs/server.md): `user@server:/folder` for the combat logs. The app then only copies new logs there over ssh and shows how the server is doing: green for connected, yellow for a problem, red for no connection. The other settings are not used on this PC. |
 | `delete_logs_after_days` | | Deletes combat logs this many days after they were last written. The default is 0: never. Meant for [a server](docs/server.md) that gets copies of your logs. Don't set it on your gaming PC unless you want the game's own logs deleted. |
 | `database_url` | Database | A PostgreSQL database for the run history. Blank keeps it in a file on your PC. See [Where it's kept](#where-its-kept). |
 

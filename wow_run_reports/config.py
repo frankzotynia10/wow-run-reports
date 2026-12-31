@@ -33,6 +33,7 @@ DEFAULTS = {
     "weekly_digest": True,
     "database_url": "",
     "delete_logs_after_days": 0,
+    "server": "",
 }
 DISCORD_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com")
 
@@ -104,6 +105,13 @@ def check(data):
         raise ConfigError("discord_webhook_url is not a Discord webhook address")
     if data["claude_api_key"] and not api.is_key(data["claude_api_key"]):
         raise ConfigError("claude_api_key is not a Claude API key. It should start with sk-ant-api")
+    data["server"] = data["server"].strip()
+    if data["server"]:
+        from . import client
+        try:
+            client.parse_target(data["server"])
+        except ValueError as e:
+            raise ConfigError(str(e)) from None
     data["database_url"] = data["database_url"].strip()
     if data["database_url"]:
         from . import trends

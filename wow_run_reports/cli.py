@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import __version__, api, config, desktop, discord, install, logs, process, render, rules, service, trends, writer
+from . import __version__, api, client, config, desktop, discord, install, logs, process, render, rules, service, trends, writer
 
 log = logging.getLogger("wrr")
 MADE = re.compile(r"^(?:facts|record|report|details)\.json$|^report\.html$|-run-review-[a-z0-9-]*\.pdf$")
@@ -213,6 +213,9 @@ def check_rules():
 
 def checks(settings):
     """Yields (True, False or None for a remark, text)."""
+    if settings["server"]:    # the reviews are made on a server; this PC only copies its logs there
+        yield from server_checks(settings)
+        return
     works = False
     for ok, text in api_checks(settings):
         works = bool(settings["claude_api_key"]) and ok    # the last one is about the key
@@ -231,6 +234,24 @@ def checks(settings):
     problems = rules.load()[1]
     yield (False, f"{len(problems)} problems in the rules files. Run: check-rules") if problems else \
         (True, "Rules files are OK")
+
+
+def server_checks(settings):
+    try:
+        yield True, f"Log folder found, {len(logs.log_files(settings['log_dir']))} combat logs in it"
+    except OSError:
+        yield False, "Can't open the combat log folder. Check it in Settings."
+    link = client.Client(settings)
+    found = [name for name in ("ssh", "scp") if link.find(name)]
+    if len(found) < 2:
+        yield False, client.NO_SSH
+        return
+    yield True, "ssh and scp found"
+    link.ask_server()
+    state, text = link.link
+    yield state == "connected", {"connected": "The server answers and the app on it is running",
+                                 "offline": "Can't reach the server. Check the Server setting, and that this works without a "
+                                            "password: ssh " + link.login}.get(state, text[:1].upper() + text[1:])
 
 
 def api_checks(settings):

@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import config, discord, history, service, tray
+from . import __version__, client, config, discord, history, service, tray
 
 log = logging.getLogger("wrr")
 DAY = 86400
@@ -20,6 +20,7 @@ TOKEN_LASTS = 365 * DAY      # a token of "claude setup-token"; see code.claude.
 TOKEN_WARN = 30 * DAY        # how long before the end the channel is told
 TOKEN_AGAIN = 7 * DAY        # and how often after that
 LOOK = 3600
+STATUS_EVERY = 15            # seconds between notes for the tray app on the gaming PC, see client.py
 
 
 class Notifier:
@@ -82,9 +83,18 @@ def run(lock, stop=None, notify=None, now=time.time, signals=True):
             signal.signal(getattr(signal, name), lambda *_: stop.set())
     controller.thread.start()
     log.info("running as a server; notifications go to Discord")
-    look = 0
+    look = status = 0
+    told = False
     try:
         while not stop.is_set() and controller.thread.is_alive():
+            if now() >= status and controller.service:
+                status = now() + STATUS_EVERY
+                try:
+                    client.write_status(controller.service.config["log_dir"], now(), controller.view(), __version__)
+                except Exception as e:    # a folder that can't be written only costs the tray app its green light
+                    if not told:
+                        told = True
+                        log.warning("the status for the tray app could not be written: %s", service.describe(e))
             if now() >= look:
                 look = now() + LOOK
                 try:

@@ -1,7 +1,7 @@
 """The settings window. It runs as a program of its own, so nothing that goes wrong in it can harm the watcher."""
 import os
 
-from . import api, bot, config, desktop, service, trends
+from . import api, bot, client, config, desktop, service, trends
 
 
 def current():
@@ -15,7 +15,7 @@ def current():
             return dict(config.DEFAULTS), f"{e} Saving here writes a new one."
 
 
-def apply(log_dir, webhook, model, sign_in, tell="", token="", key="", per_day="", api_model="", forget=(), database=""):
+def apply(log_dir, webhook, model, sign_in, tell="", token="", key="", per_day="", api_model="", forget=(), database="", server=None):
     """Checks and saves what was filled in. An empty webhook, token, key or database keeps the old one. Returns what is wrong, or "".
 
     forget: names of settings to empty.
@@ -52,7 +52,13 @@ def apply(log_dir, webhook, model, sign_in, tell="", token="", key="", per_day="
         except ValueError as e:
             return str(e).replace("database_url", "The database URL") + "."
         data["database_url"] = database.strip()
-    if not data["discord_webhook_url"]:
+    if server is not None:
+        try:
+            server.strip() and client.parse_target(server)
+        except ValueError as e:
+            return str(e).replace("server must", "The server must") + "."
+        data["server"] = server.strip()
+    if not data["discord_webhook_url"] and not data["server"]:
         return "Enter your Discord webhook URL."
     try:
         config.save(data)
@@ -99,9 +105,9 @@ def window(smoke=False, tell=""):
         pass
     frame = ttk.Frame(root, padding=16)
     frame.grid()
-    folder, webhook, token, per_day, key, api_model, model, database = (tkinter.StringVar(root, v) for v in (
+    folder, webhook, token, per_day, key, api_model, model, database, server = (tkinter.StringVar(root, v) for v in (
         data["log_dir"], "", "", str(data["bot_questions_per_day"]), "", data["claude_api_model"],
-        data["claude_model"], ""))
+        data["claude_model"], "", data["server"]))
     forget = set()
     sign_in = tkinter.BooleanVar(root, desktop.starts_at_sign_in())
     message = tkinter.StringVar(root, problem)
@@ -135,7 +141,7 @@ def window(smoke=False, tell=""):
 
     def save(event=None):
         wrong = apply(folder.get(), webhook.get(), model.get(), sign_in.get(), tell, token.get(), key.get(), per_day.get(),
-                      api_model.get(), forget, database.get())
+                      api_model.get(), forget, database.get(), server.get())
         message.set(wrong)
         if not wrong:
             root.destroy()
@@ -168,11 +174,13 @@ def window(smoke=False, tell=""):
     field(13, "Review model", model, "The Claude model for reviews. Leave blank for the default, or type opus, sonnet or haiku.")
     hidden(15, "Database", database, "database_url", "Optional. Where the history of all runs is kept. Blank keeps it in a "
            "file on this PC. For PostgreSQL: postgresql://user:password@host:5432/database")
+    field(17, "Server", server, "Optional. If the reviews are made on a server: user@server:/folder for the combat logs. "
+          "This PC then only copies its logs there and shows how the server is doing. The settings above are not used.")
     if config.FROZEN:
-        ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=17, column=1, sticky="w")
-    ttk.Label(frame, textvariable=message, wraplength=440).grid(row=18, column=0, columnspan=3, sticky="w", pady=10)
+        ttk.Checkbutton(frame, text="Start when I sign in to Windows", variable=sign_in).grid(row=19, column=1, sticky="w")
+    ttk.Label(frame, textvariable=message, wraplength=440).grid(row=20, column=0, columnspan=3, sticky="w", pady=10)
     buttons = ttk.Frame(frame)
-    buttons.grid(row=19, column=0, columnspan=3, sticky="e")
+    buttons.grid(row=21, column=0, columnspan=3, sticky="e")
     ttk.Button(buttons, text="Save", command=save).grid(row=0, column=0, padx=8)
     ttk.Button(buttons, text="Cancel", command=root.destroy).grid(row=0, column=1)
     root.bind("<Return>", save)
